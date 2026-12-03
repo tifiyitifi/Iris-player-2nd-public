@@ -1,22 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:iris/features/speed/model/speed_gesture_math.dart';
+import 'package:iris/features/speed/model/speed_gesture_math.dart'
+    show SpeedGestureRow, kSpeedBarStepPx, speedCoarseFine;
 import 'package:iris/globals.dart' show speedStops;
 import 'package:iris/utils/get_localizations.dart';
 
+/// Two stacked HORIZONTAL adjustment bars for the dual-axis speed gesture.
+///
+/// The old selector used the dominant gesture axis as a value axis (V = whole,
+/// H = tenths). ADR 0003 makes vertical movement select a bar instead, so both
+/// bars are side-to-side controls. The active bar follows [rowOffset]; the
+/// inactive one stays put and dims.
 class DualAxisSpeedSelector extends HookWidget {
   const DualAxisSpeedSelector({
     super.key,
     required this.selectedSpeed,
-    required this.visualOffset,
     required this.initialSpeed,
-    required this.visualOffsetY,
+    required this.row,
+    required this.rowOffset,
   });
 
   final double selectedSpeed;
-  final double visualOffset;
   final double initialSpeed;
-  final double visualOffsetY;
+  final SpeedGestureRow row;
+  final double rowOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -27,14 +34,12 @@ class DualAxisSpeedSelector extends HookWidget {
 
     final selectedIndex = speedStops.indexOf(selectedSpeed);
     final initialIndex = speedStops.indexOf(initialSpeed);
-    final double hSteps = visualOffset / 64;
-    final double vSteps = -visualOffsetY / kSpeedCoarseSensitivity;
-    final idx = selectedIndex == -1 ? speedStops.indexOf(1.0) : selectedIndex;
-    final wheels = speedCoarseFine(idx);
-    final bool atTop = wheels.coarse >= 10;
-    final bool coarseZero = wheels.coarse == 0;
-    final Axis? activeAxis =
-        resolveSpeedLockedAxis(Offset(visualOffset, visualOffsetY));
+    final int idx =
+        selectedIndex == -1 ? speedStops.indexOf(1.0) : selectedIndex;
+    final ({int coarse, int fine}) wheels = speedCoarseFine(idx);
+    final double steps = rowOffset / kSpeedBarStepPx;
+    final bool wholeActive = row == SpeedGestureRow.whole;
+    final bool tenthsActive = row == SpeedGestureRow.tenths;
 
     return IgnorePointer(
       child: Stack(
@@ -43,8 +48,7 @@ class DualAxisSpeedSelector extends HookWidget {
             child: Container(color: Colors.black.withValues(alpha: 0.18)),
           ),
           Positioned(
-            left: centerX - 170,
-            right: centerX - 170 > 0 ? null : 12,
+            left: centerX - 170 > 0 ? centerX - 170 : 12,
             top: centerY - 150,
             child: Container(
               width: 340,
@@ -54,7 +58,8 @@ class DualAxisSpeedSelector extends HookWidget {
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: Colors.white12),
                 boxShadow: const [
-                  BoxShadow(color: Colors.black45, blurRadius: 18, spreadRadius: 2),
+                  BoxShadow(
+                      color: Colors.black45, blurRadius: 18, spreadRadius: 2),
                 ],
               ),
               child: Column(
@@ -62,90 +67,72 @@ class DualAxisSpeedSelector extends HookWidget {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.speed_rounded, color: Colors.white, size: 18),
+                      const Icon(Icons.speed_rounded,
+                          color: Colors.white, size: 18),
                       const SizedBox(width: 8),
-                      Text(t.speed_title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                      Text(t.speed_title,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700)),
                       const Spacer(),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           '${selectedSpeed.toStringAsFixed(1)}×',
-                          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w800),
+                          style: const TextStyle(
+                              color: Colors.black,
+                              fontWeight: FontWeight.w800),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  _WheelRow(
-                    label: 'V',
-                    hint: t.speed_hint_v,
-                    offset: vSteps,
+                  _SpeedBar(
+                    key: const ValueKey('dual-speed-row-whole'),
+                    which: 'whole',
+                    label: t.speed_bar_whole,
                     values: _coarseWindow(wheels.coarse),
-                    centerPos: 2,
-                    grayed: false,
-                    hideValue: -1,
-                    active: activeAxis != Axis.horizontal,
+                    offsetSteps: wholeActive ? steps : 0,
+                    active: wholeActive,
+                    coarse: wheels.coarse,
                   ),
                   const SizedBox(height: 8),
-                  _WheelRow(
-                    label: 'H',
-                    hint: t.speed_hint_h,
-                    offset: hSteps,
+                  _SpeedBar(
+                    key: const ValueKey('dual-speed-row-tenths'),
+                    which: 'tenths',
+                    label: t.speed_bar_tenths,
                     values: _fineWindow(wheels.fine),
-                    centerPos: 2,
-                    grayed: atTop,
-                    hideValue: coarseZero ? 0 : -1,
-                    active: activeAxis != Axis.vertical,
+                    offsetSteps: tenthsActive ? steps : 0,
+                    active: tenthsActive,
+                    coarse: wheels.coarse,
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
                     children: [
                       _HintChip(
-                          icon: Icons.swap_horiz_rounded,
-                          text: t.speed_chip_h,
-                          active: activeAxis != Axis.vertical),
-                      const SizedBox(width: 8),
-                      _HintChip(
                           icon: Icons.swap_vert_rounded,
-                          text: t.speed_chip_v,
-                          active: activeAxis != Axis.horizontal),
+                          text: t.speed_chip_switch),
+                      _HintChip(
+                          icon: Icons.swap_horiz_rounded,
+                          text: t.speed_chip_slide),
                     ],
                   ),
                   const SizedBox(height: 6),
                   Text(
                     t.speed_footer_hint,
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 11),
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.7),
+                        fontSize: 11),
                   ),
                 ],
-              ),
-            ),
-          ),
-          Positioned(
-            left: centerX - 1.5,
-            top: centerY - 90,
-            child: Container(
-              width: 3,
-              height: 180,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.9),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          Positioned(
-            left: centerX - 90,
-            top: centerY - 1.5,
-            child: Container(
-              width: 180,
-              height: 3,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
@@ -158,15 +145,21 @@ class DualAxisSpeedSelector extends HookWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: Colors.black54,
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(color: Colors.white24),
                     ),
                     child: Text(
-                      '${initialSpeed.toStringAsFixed(1)} → ${selectedSpeed.toStringAsFixed(1)}  (${_deltaLabel(initialSpeed, selectedSpeed)})',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13, fontWeight: FontWeight.w700),
+                      '${initialSpeed.toStringAsFixed(1)} → '
+                      '${selectedSpeed.toStringAsFixed(1)}  '
+                      '(${_deltaLabel(initialSpeed, selectedSpeed)})',
+                      style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.9),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
@@ -183,9 +176,8 @@ List<int?> _coarseWindow(int coarse) {
   return <int?>[c(coarse - 2), c(coarse - 1), coarse, c(coarse + 1), c(coarse + 2)];
 }
 
-List<int?> _fineWindow(int fine) {
-  return List<int?>.generate(5, (i) => (fine + i - 2) % 10);
-}
+List<int?> _fineWindow(int fine) =>
+    List<int?>.generate(5, (i) => (fine + i - 2) % 10);
 
 String _deltaLabel(double a, double b) {
   final d = b - a;
@@ -193,45 +185,49 @@ String _deltaLabel(double a, double b) {
   return '$sign${d.toStringAsFixed(1)}';
 }
 
-class _WheelRow extends StatelessWidget {
-  const _WheelRow({
+/// One horizontal bar: a label row above a 5-value strip with a selection
+/// band. Only the active bar animates with the finger.
+class _SpeedBar extends StatelessWidget {
+  const _SpeedBar({
+    super.key,
+    required this.which,
     required this.label,
-    required this.hint,
-    required this.offset,
     required this.values,
-    required this.centerPos,
-    required this.grayed,
-    required this.hideValue,
+    required this.offsetSteps,
     required this.active,
+    required this.coarse,
   });
 
+  final String which;
   final String label;
-  final String hint;
-  final double offset;
   final List<int?> values;
-  final int centerPos;
-  final bool grayed;
-  final int hideValue;
+  final double offsetSteps;
   final bool active;
+  final int coarse;
+
+  static const double cellWidth = 30.0;
+
+  bool isValid(int? value) {
+    if (value == null || value < 0) return false;
+    if (which == 'whole') return true;
+    if (coarse == 0) return value != 0; // no 0.0
+    if (coarse == 10) return value == 0; // no 10.x
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final double frac = offset - offset.truncate();
-    const double cellWidth = 24.0;
-    final double pxShift = active ? -frac * cellWidth : 0.0;
-    final bool dimmed = grayed || !active;
-
+    final double frac = offsetSteps - offsetSteps.truncate();
+    const double cellHeight = 34.0;
     return Opacity(
       opacity: active ? 1.0 : 0.55,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: dimmed
-              ? Colors.white.withValues(alpha: 0.03)
-              : Colors.white.withValues(alpha: 0.08),
+          color: Colors.white.withValues(alpha: active ? 0.09 : 0.03),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-              color: Colors.white.withValues(alpha: dimmed ? 0.08 : 0.28)),
+              color: Colors.white.withValues(alpha: active ? 0.42 : 0.08)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -239,57 +235,57 @@ class _WheelRow extends StatelessWidget {
             Row(
               children: [
                 Container(
-                  width: 28,
-                  height: 28,
-                  alignment: Alignment.center,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: dimmed ? Colors.white24 : Colors.white,
-                    borderRadius: BorderRadius.circular(8),
+                    color: active ? Colors.white : Colors.white24,
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                  child: Text(label,
-                      style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: dimmed ? Colors.white54 : Colors.black)),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: active ? Colors.black87 : Colors.white54,
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Text(hint,
-                        style: TextStyle(
-                            color: Colors.white
-                                .withValues(alpha: dimmed ? 0.4 : 0.9),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600))),
+                if (active)
+                  Container(
+                    key: ValueKey('dual-speed-active-$which'),
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(left: 6),
+                    decoration: const BoxDecoration(
+                        color: Colors.white, shape: BoxShape.circle),
+                  ),
               ],
             ),
             const SizedBox(height: 6),
             Center(
               child: SizedBox(
-                height: 44,
-                width: 120,
+                height: cellHeight,
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
                     Container(
-                      height: 30,
+                      height: cellHeight,
+                      width: cellWidth * 5,
                       decoration: BoxDecoration(
-                        color: dimmed
-                            ? Colors.white.withValues(alpha: 0.04)
-                            : Colors.white.withValues(alpha: 0.14),
+                        color: Colors.white.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(8),
                       ),
                     ),
                     Transform.translate(
-                      offset: Offset(pxShift, 0),
+                      offset: Offset(-frac * cellWidth, 0),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           for (int i = 0; i < values.length; i++)
-                            _WheelCell(
+                            _SpeedCell(
                               value: values[i],
-                              selected: i == centerPos && !dimmed,
-                              grayed: dimmed,
-                              hidden: values[i] != null &&
-                                  (values[i] == -1 || values[i] == hideValue),
+                              selected: i == 2 && active,
+                              hidden: !isValid(values[i]),
                             ),
                         ],
                       ),
@@ -305,52 +301,32 @@ class _WheelRow extends StatelessWidget {
   }
 }
 
-class _WheelCell extends HookWidget {
-  const _WheelCell(
-      {required this.value,
-      required this.selected,
-      required this.grayed,
-      required this.hidden});
+class _SpeedCell extends StatelessWidget {
+  const _SpeedCell({
+    required this.value,
+    required this.selected,
+    required this.hidden,
+  });
 
   final int? value;
   final bool selected;
-  final bool grayed;
   final bool hidden;
 
   @override
   Widget build(BuildContext context) {
-    final controller = useAnimationController(
-      duration: const Duration(milliseconds: 140),
-    );
-    useEffect(() {
-      if (selected && !grayed && !hidden) controller.forward(from: 0.0);
-      return null;
-    }, [value, selected, grayed, hidden]);
-    final scale = useAnimation(
-      CurvedAnimation(parent: controller, curve: Curves.easeOutBack),
-    );
     if (hidden || value == null) {
-      return const SizedBox(width: 24);
+      return const SizedBox(width: _SpeedBar.cellWidth);
     }
-    final Color color = grayed
-        ? Colors.white24
-        : selected
-            ? Colors.white
-            : Colors.white54;
-    final double pulse = selected && !grayed ? 1.0 + scale * 0.35 : 1.0;
     return SizedBox(
-      width: 24,
+      width: _SpeedBar.cellWidth,
       child: Center(
-        child: Transform.scale(
-          scale: pulse,
-          child: Text(
-            '$value',
-            style: TextStyle(
-              fontSize: selected ? 20 : 14,
-              fontWeight: selected ? FontWeight.w900 : FontWeight.w600,
-              color: color,
-              height: 1.0,
-            ),
+        child: Text(
+          '$value',
+          style: TextStyle(
+            fontSize: selected ? 20 : 14,
+            fontWeight: selected ? FontWeight.w900 : FontWeight.w600,
+            color: selected ? Colors.white : Colors.white54,
+            height: 1.0,
           ),
         ),
       ),
@@ -359,36 +335,31 @@ class _WheelCell extends HookWidget {
 }
 
 class _HintChip extends StatelessWidget {
-  const _HintChip(
-      {required this.icon, required this.text, required this.active});
+  const _HintChip({required this.icon, required this.text});
+
   final IconData icon;
   final String text;
-  final bool active;
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: active ? 1.0 : 0.45,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-              color: active ? Colors.white70 : Colors.white24),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: Colors.white),
-            const SizedBox(width: 4),
-            Text(text,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700)),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white70),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(text,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700)),
+        ],
       ),
     );
   }

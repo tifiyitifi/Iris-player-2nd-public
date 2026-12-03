@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:iris/features/scenario_playback/actions/scan_play_gate.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/utils/get_localizations.dart';
@@ -16,6 +19,15 @@ class ScenarioAppendActions {
   /// Appends [files] (explicit items) and [directories] (sources) to the
   /// SystemPlayingScenario without clearing the current scope.
   ///
+  /// [placement] pins the whole batch to the custom queue's head or tail and
+  /// switches the scenario to the custom order; null means the ordinary middle
+  /// (base-order) block.
+  ///
+  /// [defaultToTailInCustom] is the menu "Add to queue" policy: in a scenario
+  /// already in the custom order, an unspecified append lands on the tail
+  /// instead of mixing into the middle. The drag middle band deliberately keeps
+  /// it false so it can mean "re-sort with the current order".
+  ///
   /// Never overrides: existing sources and explicit items stay; the queue
   /// rebuild is signaled via `bumpPlaybackVersion` (re-resolve) plus
   /// `bumpSourceScanRevision` (in-place re-fetch of an open queue view).
@@ -23,10 +35,27 @@ class ScenarioAppendActions {
   static Future<void> appendToDefaultScenario(
     List<FileItem> files, {
     List<ScenarioSourceSpec> directories = const [],
+    ScenarioPlacement? placement,
+    bool defaultToTailInCustom = false,
+    QueueReveal reveal = QueueReveal.none,
+    bool updatePlacement = false,
   }) async {
     if (files.isEmpty && directories.isEmpty) return;
     final store = usePlaybackScenarioStore();
     final sys = await ensurePlaybackWorkspace();
+
+    var effectivePlacement = placement;
+    if (effectivePlacement != null) {
+      // A head/tail drop is an explicit request for the custom order: switch
+      // before the rows land so the new placement applies immediately.
+      await store.setCustomOrder();
+    } else if (defaultToTailInCustom) {
+      final scenario = await store.getScenario(sys.id);
+      if (scenario?.order == PlaybackOrder.custom) {
+        effectivePlacement = ScenarioPlacement.tail;
+      }
+    }
+
     await store.addExplicitItemsFor(
       scenarioId: sys.id,
       items: [
@@ -43,15 +72,21 @@ class ScenarioAppendActions {
                   : f.uri,
             ),
       ],
+      placement: effectivePlacement,
+      updatePlacement: updatePlacement,
     );
-    await store.addSources(specs: directories);
+    await store.addSources(
+      specs: directories,
+      placement: effectivePlacement,
+      updatePlacement: updatePlacement,
+    );
     await store.bumpPlaybackVersion();
     // Appends change the active scenario's resolved queue, so an OPEN queue
     // view must re-fetch in place (sourceScanRevision is the queue's single
     // in-place re-fetch signal; playbackVersion is deliberately ignored).
     // The edit already changed THIS scenario's definition digest, so the
     // refetch signal must not invalidate any other scenario's index.
-    await store.notifyQueueRefetch();
+    await store.notifyQueueRefetch(reveal: reveal, scenarioId: sys.id);
   }
 
   /// Appends [files] + [directories] to the SystemPlaying workspace and shows a
@@ -66,11 +101,20 @@ class ScenarioAppendActions {
   ///
   /// [skipGate] is true only on the post-scan resume: the user already chose to
   /// scan, so the append must proceed instead of re-opening the gate.
+  ///
+  /// [placement] / [defaultToTailInCustom] are forwarded to
+  /// [appendToDefaultScenario] so a drag-drop band keeps its head/tail choice
+  /// while still reporting the append (the drop path used to append silently,
+  /// which read as "adding did nothing").
   static Future<void> appendToDefaultScenarioWithFeedback(
     BuildContext context,
     List<FileItem> files, {
     List<ScenarioSourceSpec> directories = const [],
     bool skipGate = false,
+    ScenarioPlacement? placement,
+    bool defaultToTailInCustom = true,
+    QueueReveal reveal = QueueReveal.none,
+    bool updatePlacement = false,
   }) async {
     // Scan gate (files-page / storages-list / lib-tile / lib-content only):
     // a recursive dir that was never fully scanned asks before appending.
@@ -88,6 +132,10 @@ class ScenarioAppendActions {
           files,
           directories: directories,
           skipGate: true,
+          placement: placement,
+          defaultToTailInCustom: defaultToTailInCustom,
+          reveal: reveal,
+          updatePlacement: updatePlacement,
         ),
       );
       if (!proceed) return;
@@ -98,7 +146,14 @@ class ScenarioAppendActions {
     // produced a misleading 0→0 feedback for independent entries.
     final ws = await ensurePlaybackWorkspace();
     final before = await _effectiveQueueCount(store, ws.id);
-    await appendToDefaultScenario(files, directories: directories);
+    await appendToDefaultScenario(
+      files,
+      directories: directories,
+      placement: placement,
+      defaultToTailInCustom: defaultToTailInCustom,
+      reveal: reveal,
+      updatePlacement: updatePlacement,
+    );
     final after = await _effectiveQueueCount(store, ws.id);
     if (!context.mounted) return;
     await showAppendFeedbackDialog(

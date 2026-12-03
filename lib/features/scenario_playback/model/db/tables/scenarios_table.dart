@@ -49,6 +49,12 @@ class ScenariosTable extends Table {
   BoolColumn get sourceInternalFirst =>
       boolean().withDefault(const Constant(false))();
 
+  /// True when override-style population keeps this scenario's sort / shuffle
+  /// mode instead of adopting the source view's sort. Defaults ON (v55): a new
+  /// batch must not silently reset the order the user chose in the queue.
+  BoolColumn get keepQueueOrder =>
+      boolean().withDefault(const Constant(true))();
+
   DateTimeColumn get createdAt => dateTime().nullable()();
 
   DateTimeColumn get updatedAt => dateTime().nullable()();

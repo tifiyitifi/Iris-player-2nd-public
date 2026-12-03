@@ -8,6 +8,8 @@ import 'package:iris/features/app_instance/services/new_window_launcher.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/screen_lock/store/use_screen_lock_store.dart';
 import 'package:iris/features/speed/model/enum/speed_gesture_mode.dart';
+import 'package:iris/features/speed/model/speed_gesture_math.dart'
+    show SpeedGestureRow;
 import 'package:iris/features/speed/model/speed_gesture_resolver.dart';
 import 'package:iris/globals.dart';
 import 'package:iris/features/windows/context_menu/controller/context_menu_builder.dart';
@@ -52,6 +54,19 @@ IconData volumeIconFor(double value) {
   if (value == 0) return Icons.volume_mute_rounded;
   if (value < 0.5) return Icons.volume_down_rounded;
   return Icons.volume_up_rounded;
+}
+
+/// Slide distance for the speed selector's hide animation, or null when either
+/// endpoint is off the `speedStops` grid (a preset chip such as 0.25x).
+///
+/// Off-grid rates skip the animation; the overlay itself must still hide (a
+/// pure `indexOf == -1` early return used to leave it on screen forever).
+@visibleForTesting
+double? speedSelectorHideOffset(double initialSpeed, double finalSpeed) {
+  final initialIndex = speedStops.indexOf(initialSpeed);
+  final finalIndex = speedStops.indexOf(finalSpeed);
+  if (initialIndex == -1 || finalIndex == -1) return null;
+  return (finalIndex - initialIndex) * speedSelectorItemWidth;
 }
 
 class GestureOverlay extends HookWidget {
@@ -106,7 +121,10 @@ class GestureOverlay extends HookWidget {
     final selectedSpeed = useState(1.0);
     final speedSelectorPosition = useState(Offset.zero);
     final visualOffset = useState(0.0);
-    final visualOffsetY = useState(0.0);
+    // Dual-bar state: which horizontal bar the next slide edits, and its
+    // finger-to-anchor travel (drives the bar's in-place animation).
+    final dualRow = useState(SpeedGestureRow.tenths);
+    final rowOffset = useState(0.0);
     final initialSpeed = useRef(1.0);
 
     // ─────────────────────────────
@@ -163,17 +181,17 @@ class GestureOverlay extends HookWidget {
       isSpeedSelectorVisible.value = true;
       speedSelectorPosition.value = position;
       visualOffset.value = 0.0;
-      visualOffsetY.value = 0.0;
+      dualRow.value = SpeedGestureRow.tenths;
+      rowOffset.value = 0.0;
       initialSpeed.value = startSpeed;
     }
 
     void hideSpeedSelectorCallback(double finalSpeed) {
-      final initialIndex = speedStops.indexOf(initialSpeed.value);
-      final finalIndex = speedStops.indexOf(finalSpeed);
-
-      if (initialIndex == -1 || finalIndex == -1) return;
-
-      visualOffset.value = (finalIndex - initialIndex) * speedSelectorItemWidth;
+      // An off-grid rate (a preset chip such as 0.25x / 0.75x) has no
+      // `speedStops` index. Only the slide animation is skipped then: the
+      // overlay must ALWAYS hide, or a preset rate leaves it on screen forever.
+      final offset = speedSelectorHideOffset(initialSpeed.value, finalSpeed);
+      if (offset != null) visualOffset.value = offset;
 
       Future.delayed(
         const Duration(milliseconds: 200),
@@ -201,14 +219,6 @@ class GestureOverlay extends HookWidget {
       visualOffset.value = newVisualOffset;
     }
 
-    // Retained for future dual-axis path; currently unified via visualOffset/visualOffsetY managed directly.
-    // ignore: unused_element
-    void updateDualAxisSpeedCallback(double speed, double dx, double dy) {
-      selectedSpeed.value = speed;
-      visualOffset.value = dx;
-      visualOffsetY.value = dy;
-    }
-
     // final gestureLayouts = useAppStore().select(
     //   context,
     //   (state) => resolveActiveLayouts(
@@ -234,10 +244,11 @@ class GestureOverlay extends HookWidget {
     );
     final bool isDualAxis = speedGestureMode == SpeedGestureMode.dualAxis;
 
-    void handleDualAxisSpeed(double speed, double dx, double dy) {
+    void handleDualAxisSpeed(
+        double speed, double newRowOffset, SpeedGestureRow newRow) {
       selectedSpeed.value = speed;
-      visualOffset.value = dx;
-      visualOffsetY.value = dy;
+      dualRow.value = newRow;
+      rowOffset.value = newRowOffset;
     }
 
     final gesture = useUnifiedGesture(
@@ -261,13 +272,17 @@ class GestureOverlay extends HookWidget {
 
       // Exit transient semantics
       if (ui.state.isTransientSpeedActive) {
-        app.updateRate(app.state.playbackRateBeforeTransient);
+        // A mode flip mid-hold must not leak the temporary rate into the
+        // regular restore memory (ADR 0002).
+        unawaited(
+            app.setRateWithoutResetMemory(app.state.playbackRateBeforeTransient));
         ui.updateIsTransientSpeedActive(false);
       }
 
       isSpeedSelectorVisible.value = false;
       visualOffset.value = 0.0;
-      visualOffsetY.value = 0.0;
+      dualRow.value = SpeedGestureRow.tenths;
+      rowOffset.value = 0.0;
       showTransientTip.value = false;
       isFadingOut.value = false;
 
@@ -414,9 +429,9 @@ class GestureOverlay extends HookWidget {
                 child: isDualAxis
                     ? DualAxisSpeedSelector(
                         selectedSpeed: selectedSpeed.value,
-                        visualOffset: visualOffset.value,
-                        visualOffsetY: visualOffsetY.value,
                         initialSpeed: initialSpeed.value,
+                        row: dualRow.value,
+                        rowOffset: rowOffset.value,
                       )
                     : SpeedSelector(
                         selectedSpeed: selectedSpeed.value,
@@ -517,7 +532,8 @@ Gesture useUnifiedGesture({
   required void Function(Offset position) showTransientSpeedSelector,
   required void Function(double finalSpeed) hideSpeedSelector,
   required void Function(double speed, double visualOffset) updateSelectedSpeed,
-  void Function(double speed, double dx, double dy)? updateDualAxisSpeed,
+  void Function(double speed, double rowOffset, SpeedGestureRow row)?
+      updateDualAxisSpeed,
   void Function()? showTitleOnly,
 }) {
   final classic = useGesture(
@@ -527,6 +543,7 @@ Gesture useUnifiedGesture({
     showSpeedSelector: showSpeedSelector,
     hideSpeedSelector: hideSpeedSelector,
     updateSelectedSpeed: updateSelectedSpeed,
+    updateDualAxisSpeed: updateDualAxisSpeed,
     showTitleOnly: showTitleOnly,
   );
 

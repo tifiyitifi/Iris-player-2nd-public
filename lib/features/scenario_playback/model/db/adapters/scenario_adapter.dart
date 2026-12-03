@@ -25,6 +25,7 @@ extension ScenarioAdapter on Scenario {
       duplicatePolicy: row.duplicatePolicy ?? DuplicatePolicy.allowDuplicate,
       repeatMode: row.repeatMode ?? Repeat.none,
       sourceInternalFirst: row.sourceInternalFirst,
+      keepQueueOrder: row.keepQueueOrder,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     );
@@ -44,6 +45,7 @@ extension ScenarioAdapter on Scenario {
       duplicatePolicy: Value(duplicatePolicy),
       repeatMode: Value(repeatMode),
       sourceInternalFirst: Value(sourceInternalFirst),
+      keepQueueOrder: Value(keepQueueOrder),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
     );

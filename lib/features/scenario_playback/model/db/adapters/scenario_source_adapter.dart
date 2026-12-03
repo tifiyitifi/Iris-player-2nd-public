@@ -14,6 +14,7 @@ extension ScenarioSourceAdapter on ScenarioSource {
       recursive: row.recursive,
       sourceKind: row.sourceKind ?? ScenarioSourceKind.folder,
       sortOrder: row.sortOrder,
+      placement: row.placement,
       createdAt: row.createdAt,
     );
   }
@@ -28,6 +29,7 @@ extension ScenarioSourceAdapter on ScenarioSource {
       recursive: Value(recursive),
       sourceKind: Value(sourceKind),
       sortOrder: Value(sortOrder),
+      placement: Value(placement),
       createdAt: Value(createdAt),
     );
   }

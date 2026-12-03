@@ -166,6 +166,72 @@ void main() {
         playableUri(const <String>['a', 'x.mp4']),
       );
     });
+
+    test('rebuilds the UNC head a canonical db path drops', () {
+      // `canonicalDbPath` stores a share's row as `server/share/...` (no `\\`),
+      // so the bare path form is `/server/share/...` — a single-rooted path
+      // Windows resolves as RELATIVE, length-prefixes and fails to open
+      // ("Invalid argument"). Only the storage record still knows the base is a
+      // share, so the head is restored from it.
+      final network = Storage.local(
+        id: 'n1',
+        type: StorageType.network,
+        name: 'share',
+        basePath: const <String>[r'\\server\share'],
+      );
+      expect(
+        mediaNodePlayableUri(
+          network,
+          const <String>['server', 'share', 'movies', 'a.mp4'],
+        ),
+        '//server/share/movies/a.mp4',
+      );
+    });
+
+    test('rebuilds a deeper UNC base for a storage-relative row', () {
+      final network = Storage.local(
+        id: 'n2',
+        type: StorageType.network,
+        name: 'folder',
+        basePath: const <String>[r'\\server\share\folder'],
+      );
+      expect(
+        mediaNodePlayableUri(network, const <String>['a.mp4']),
+        '//server/share/folder/a.mp4',
+      );
+    });
+
+    test('folds case when matching a row against its UNC base', () {
+      // SMB is case-insensitive: a differently-cased row is still absolute
+      // under the base, so it must not gain the base a second time.
+      final network = Storage.local(
+        id: 'n3',
+        type: StorageType.network,
+        name: 'share',
+        basePath: const <String>[r'\\Server\Share'],
+      );
+      expect(
+        mediaNodePlayableUri(
+          network,
+          const <String>['SERVER', 'share', 'movies', 'a.mp4'],
+        ),
+        '//SERVER/share/movies/a.mp4',
+      );
+    });
+
+    test('leaves a mapped network drive base on the path form', () {
+      // Only a `\\` base is a share; `Z:` already carries its own root.
+      final mapped = Storage.local(
+        id: 'n4',
+        type: StorageType.network,
+        name: 'Z',
+        basePath: const <String>['Z:'],
+      );
+      expect(
+        mediaNodePlayableUri(mapped, const <String>['Z:', 'movies', 'a.mp4']),
+        'Z:/movies/a.mp4',
+      );
+    });
   });
 
   // A subtitle's address is derived at hand-off time, from the storage record,

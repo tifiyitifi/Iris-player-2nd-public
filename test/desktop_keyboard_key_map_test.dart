@@ -43,6 +43,23 @@ void main() {
         const KeyCombo(LogicalKeyboardKey.arrowRight, ctrl: true, alt: true),
         PotPlayerAction.hugeSeekForward,
       ),
+      // ── Strict (exact-landing) steps: Alt = 1s, Alt+Shift = base step ──
+      (
+        const KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true),
+        PotPlayerAction.fineSeekBackward,
+      ),
+      (
+        const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true),
+        PotPlayerAction.fineSeekForward,
+      ),
+      (
+        const KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true, shift: true),
+        PotPlayerAction.strictSeekBackward,
+      ),
+      (
+        const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true, shift: true),
+        PotPlayerAction.strictSeekForward,
+      ),
       // ── Base-step adjust (direct OSD, no window) ──
       (
         const KeyCombo(LogicalKeyboardKey.arrowUp, ctrl: true),
@@ -269,6 +286,10 @@ void main() {
             PotPlayerAction.largeSeekForward,
             PotPlayerAction.hugeSeekBackward,
             PotPlayerAction.hugeSeekForward,
+            PotPlayerAction.fineSeekBackward,
+            PotPlayerAction.fineSeekForward,
+            PotPlayerAction.strictSeekBackward,
+            PotPlayerAction.strictSeekForward,
             PotPlayerAction.seekStepIncrease,
             PotPlayerAction.seekStepDecrease,
             PotPlayerAction.frameBackward,

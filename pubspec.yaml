@@ -1,7 +1,7 @@
 name: iris
 description: A lightweight video player
 publish_to: none
-version: 2.1.2+2920
+version: 2.1.3+2952
 
 environment:
   sdk: ^3.5.4
@@ -21,6 +21,14 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_video: ^1.3.1
   media_kit_libs_video: ^1.0.7
+  # Transitive through media_kit, but pinned here on purpose: media_kit
+  # sanitizes every local URI before handing it to libmpv, and < 2.0.6 only
+  # recognised a backslash network head, so a forward-slash share address got
+  # an extended-path prefix libmpv rejects ("Invalid argument"). Declared
+  # directly so the constraint (and the regression test in
+  # test/player_open_address_test.dart) cannot be silently downgraded by a
+  # lockfile refresh.
+  safe_local_storage: ^2.0.6
   path: ^1.9.1
   path_provider: ^2.1.5
   package_info_plus: ^9.0.0

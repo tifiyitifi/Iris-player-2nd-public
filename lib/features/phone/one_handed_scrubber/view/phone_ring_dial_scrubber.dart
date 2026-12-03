@@ -12,6 +12,7 @@ import 'package:iris/features/control_group/domain/center_zone.dart';
 import 'package:iris/features/control_group/domain/center_zone_actions.dart';
 import 'package:iris/features/control_group/domain/center_zone_icons.dart';
 import 'package:iris/features/control_group/view/center_zone_sector_icons.dart';
+import 'package:iris/features/speed/model/speed_dial_toggle.dart';
 import 'package:iris/features/phone/one_handed_scrubber/controller/phone_ring_dial_edge_lock.dart';
 import 'package:iris/features/phone/one_handed_scrubber/controller/phone_ring_dial_math.dart';
 import 'package:iris/features/phone/one_handed_scrubber/controller/phone_ring_dial_palette.dart';
@@ -159,6 +160,8 @@ class PhoneRingDialScrubber extends HookWidget {
     final double rate = useAppStore().select(context, (state) => state.rate);
     final double transientRate =
         useAppStore().select(context, (state) => state.transientRate);
+    final double rateBeforeReset =
+        useAppStore().select(context, (state) => state.rateBeforeReset);
 
     final progress = context.select<MediaPlayer,
         ({Duration position, Duration duration, Duration buffer})>(
@@ -302,7 +305,14 @@ class PhoneRingDialScrubber extends HookWidget {
         progress.duration <= Duration.zero; // live/unknown: disabled
     final bool randomReady =
         PhoneRingDialMath.randomEnabled(progress.duration);
-    final bool speedReady = transientRate > 1.0;
+    // Z-equivalent target with the phone-only transient fallback (ADR 0001).
+    final ({double target, bool usesTransientFallback}) dialToggle =
+        resolveDialSpeedToggle(
+      rate: rate,
+      rateBeforeReset: rateBeforeReset,
+      transientRate: transientRate,
+    );
+    final bool speedReady = dialToggle.target != rate;
 
     void jumpRandom() {
       final Duration target = PhoneRingDialMath.randomTarget(
@@ -315,8 +325,10 @@ class PhoneRingDialScrubber extends HookWidget {
     }
 
     void toggleFixedSpeed() {
-      // ignore: discarded_futures
-      useAppStore().updateRate(rate == 1.0 ? transientRate : 1.0);
+      if (!speedReady) return;
+      // A corner tap must never turn the transient fallback into the regular
+      // restore memory (ADR 0001, ADR 0002).
+      unawaited(useAppStore().setRateWithoutResetMemory(dialToggle.target));
     }
 
     final Widget dialWidget = LayoutBuilder(
@@ -788,7 +800,7 @@ class PhoneRingDialScrubber extends HookWidget {
                         rateLabel: _formatRate(rate),
                         midlineIsLeft: !isLeftHanded,
                         holdTip: holdTip.value,
-                        transientRate: transientRate,
+                        targetRate: dialToggle.target,
                         sectorIcons: centerSectorIcons,
                         sectorInwardOnLeft: inwardOnLeft,
                         centerHitR: g.centerHitR,
@@ -822,7 +834,7 @@ class PhoneRingDialScrubber extends HookWidget {
                       _tooltipText(
                         getLocalizations(context),
                         corner: holdTip.value!,
-                        transientRate: transientRate,
+                        targetRate: dialToggle.target,
                       ),
                      style: const TextStyle(
                        fontSize: 11,
@@ -853,7 +865,8 @@ class PhoneRingDialScrubber extends HookWidget {
     if (rate == rate.roundToDouble()) {
       return '${rate.round()}×';
     }
-    return '${rate.toStringAsFixed(2)}×';
+    final String text = rate.toStringAsFixed(2);
+    return '${text.endsWith('0') ? text.substring(0, text.length - 1) : text}×';
   }
 
   /// B-scheme total-position text for the dial center (sync-aligned display
@@ -891,11 +904,11 @@ class PhoneRingDialScrubber extends HookWidget {
   static String _tooltipText(
     AppLocalizations t, {
     required int corner,
-    required double transientRate,
+    required double targetRate,
   }) {
     switch (corner) {
       case 1:
-        return t.dial_tip_speed(_formatRate(transientRate));
+        return t.dial_tip_speed(_formatRate(targetRate));
       default:
         return t.dial_tip_random;
     }
@@ -1002,7 +1015,7 @@ class _DialOverlays extends StatelessWidget {
     required this.rateLabel,
     required this.midlineIsLeft,
     required this.holdTip,
-    required this.transientRate,
+    required this.targetRate,
     required this.sectorIcons,
     required this.sectorInwardOnLeft,
     required this.centerHitR,
@@ -1033,7 +1046,8 @@ class _DialOverlays extends StatelessWidget {
   /// Corner index currently long-pressed (its tooltip is rendered by the
   /// parent Stack layer, which knows about ring shifts) — null when idle.
   final int? holdTip;
-  final double transientRate;
+  /// Rate a corner tap would apply, used only for the descriptive hint.
+  final double targetRate;
 
   /// Resolved sector hint icons (null = leave empty), keyed by logical zone.
   final Map<CenterZone, IconData?> sectorIcons;

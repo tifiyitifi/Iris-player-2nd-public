@@ -56,6 +56,15 @@ abstract class Scenario with _$Scenario {
     /// Defaults to false (D5/D6): the directory grouping made the modified-time
     /// sort read as folder blocks rather than a global time order.
     @Default(false) bool sourceInternalFirst,
+
+    /// When true an OVERRIDE-style population (playing a folder/library/multi
+    /// selection, dropping onto the play zone) replaces the scope WITHOUT
+    /// rewriting this scenario's sort / shuffle mode. The source view's sort is
+    /// still recorded as [originalSortField], so "Original" can restore it.
+    ///
+    /// Defaults to true so a second batch never silently resets the order the
+    /// user picked in the queue.
+    @Default(true) bool keepQueueOrder,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) = _Scenario;

@@ -319,6 +319,39 @@ void main() {
         expect(testFile.exitCode, 0, reason: _output(testFile));
       });
 
+      test('rejects a downloader-tagged media name even in a test fixture', () {
+        final name = 'sample' 'via ' 'SomeTool' '.mp4';
+        Directory('${repo.path}/test').createSync();
+        File('${repo.path}/test/fixture_test.dart')
+            .writeAsStringSync("const name = '$name';\n");
+        _runGit(repo.path, <String>['add', 'test/fixture_test.dart']);
+
+        final result = _runCheck(repo.path);
+
+        expect(result.exitCode, 1, reason: _output(result));
+        expect(_output(result), contains('downloaded media name'));
+      });
+
+      test('rejects a catalog-coded media name', () {
+        final name = 'ABC' '-123' '.mp4';
+        File('${repo.path}/note.txt').writeAsStringSync('clip $name\n');
+        _runGit(repo.path, <String>['add', 'note.txt']);
+
+        final result = _runCheck(repo.path);
+
+        expect(result.exitCode, 1, reason: _output(result));
+        expect(_output(result), contains('downloaded media name'));
+      });
+
+      test('allows a plain neutral media name', () {
+        File('${repo.path}/note.txt').writeAsStringSync('clip a.mp4\n');
+        _runGit(repo.path, <String>['add', 'note.txt']);
+
+        final result = _runCheck(repo.path);
+
+        expect(result.exitCode, 0, reason: _output(result));
+      });
+
       test('reports its own broken input as exit code 2, not a clean tree', () {
         final result = _runCheck(
           repo.path,

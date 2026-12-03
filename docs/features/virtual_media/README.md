@@ -40,7 +40,7 @@ Out of scope:
 | Fact | Value |
 | --- | --- |
 | Shipped | incrementally through the v2.0.x line; v2.1.0 adds the player "More" entry and the seamless-merge master switch; v2.1.2 lets every kept Virtual Cut range join a merge |
-| Current version | `2.1.2` (`pubspec.yaml`) |
+| Current version | `2.1.3` (`pubspec.yaml`) |
 | Drift schema | 54; the feature owns v16, v18, v19, v21, v33, v36, v54 |
 | Derived index | `vm_groups` / `vm_group_members` existed v39-v44 and were dropped in v45 |
 | Availability gate | metadata settings era only (`VirtualMediaGate.enabled`) |

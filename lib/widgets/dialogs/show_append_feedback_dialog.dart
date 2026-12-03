@@ -11,6 +11,11 @@ import 'package:iris/utils/get_localizations.dart';
 ///
 /// [directoryNames] (D12) lists appended source directories; they are merged
 /// with the file names for the "first 3 + ellipsis + total" summary.
+///
+/// A repeat append of rows the queue already carries is an upsert no-op, so
+/// `after - before` is 0 and the name list would claim items that were not
+/// added. That case says so explicitly instead (a silent-looking append is
+/// exactly how "adding does nothing" gets reported).
 Future<void> showAppendFeedbackDialog(
   BuildContext context, {
   required List<FileItem> appended,
@@ -35,17 +40,21 @@ Future<void> showAppendFeedbackDialog(
             Text(t.dlg_appended_before(beforeCount)),
             Text(t.dlg_appended_after(afterCount, added)),
             const SizedBox(height: 12),
-            Text(t.dlg_appended_new_items),
-            for (final name in shown)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Text('• $name'),
-              ),
-            if (allNames.length > maxShown)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Text(t.dlg_appended_more(allNames.length)),
-              ),
+            if (added == 0)
+              Text(t.dlg_appended_none_new)
+            else ...[
+              Text(t.dlg_appended_new_items),
+              for (final name in shown)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text('• $name'),
+                ),
+              if (allNames.length > maxShown)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(t.dlg_appended_more(allNames.length)),
+                ),
+            ],
           ],
         ),
         actions: [

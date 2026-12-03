@@ -176,6 +176,10 @@ void main() {
         final t = getLocalizations(context);
         labels['scanNow'] = t.gate_scan_now;
         labels['scanStart'] = t.scan_start;
+        labels['appendedTitle'] = t.dlg_appended_title;
+        labels['appendedNewItems'] = t.dlg_appended_new_items;
+        labels['appendedNoneNew'] = t.dlg_appended_none_new;
+        labels['ok'] = t.ok;
         return Scaffold(
           body: Center(
             child: Column(
@@ -416,5 +420,49 @@ void main() {
     await settle(tester);
     expect(resumed, 1,
         reason: 'the action resumes once EVERY root is playable');
+  });
+
+  testWidgets(
+      'an append-band drop reports the queue change and a repeat no-op',
+      (tester) async {
+    // The reported "adding does nothing": an append used to be completely
+    // silent, so a landing batch (and a repeat drop the unique row key already
+    // covered) both looked like a no-op.
+    final file = File(p.join(tempRoot.path, 'a.mp4'))..createSync();
+    await addStorageFor(tempRoot);
+
+    final labels = await pumpHost(tester, {
+      'drop': (context) =>
+          dropPaths(context, [file.path], DragDropZone.appendHead),
+    });
+
+    await tester.tap(find.text('drop'));
+    await settle(tester);
+
+    expect(find.text(labels['appendedTitle']!), findsOneWidget,
+        reason: 'an append must confirm that it landed');
+    expect(find.text(labels['appendedNewItems']!), findsOneWidget);
+    final t = getLocalizations(tester.element(find.byType(Scaffold).first));
+    expect(find.text(t.dlg_appended_after(1, 1)), findsOneWidget,
+        reason: 'the counter must show the appended item');
+
+    final store = usePlaybackScenarioStore();
+    final sys = await store.ensureSystemPlayingScenario();
+    expect(await DbModule.scenarioRepo.getExplicitItems(sys.id), hasLength(1));
+
+    // Dismiss, then repeat the SAME drop: the UNIQUE(scenario,storage,path) row
+    // is an upsert no-op, so the count cannot move — the dialog has to say why.
+    await tester.tap(find.text(labels['ok']!));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('drop'));
+    await settle(tester);
+
+    expect(find.text(labels['appendedTitle']!), findsOneWidget);
+    expect(find.text(labels['appendedNoneNew']!), findsOneWidget,
+        reason: 'a repeat append must not look like a silent failure');
+    expect(find.text(labels['appendedNewItems']!), findsNothing,
+        reason: 'nothing new was added, so no item may be listed as new');
+    expect(await DbModule.scenarioRepo.getExplicitItems(sys.id), hasLength(1),
+        reason: 'the repeat must not duplicate the explicit row');
   });
 }

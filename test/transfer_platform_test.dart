@@ -43,6 +43,7 @@ void main() {
         'language': 'en',
         'autoResize': true,
         'preferredOrientation': 'landscape',
+        'followGravityOrientation': true,
         'gestureMode': 'classic',
         'controlsTitleConfig': {'x': 1},
         'defaultPopupDirection': 'right',
@@ -53,6 +54,7 @@ void main() {
           .toSet();
       expect(kept, containsAll(['language', 'autoResize']));
       expect(kept, isNot(contains('preferredOrientation')));
+      expect(kept, isNot(contains('followGravityOrientation')));
       expect(kept, isNot(contains('gestureMode')));
       expect(kept, isNot(contains('controlsTitleConfig')));
       expect(kept, isNot(contains('defaultPopupDirection')));

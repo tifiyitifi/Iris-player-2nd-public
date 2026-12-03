@@ -129,4 +129,15 @@ enum PotPlayerAction {
   // stays independent), and only while the pair is live. Appended (never
   // reordered): keybind overrides persist by NAME.
   toggleControlTarget,
+
+  // ── Strict (exact-landing) relative steps ──
+  // Alt+←/→ is a FIXED one-second fine step (LosslessCut patch parity);
+  // Alt+Shift+←/→ reuses the user's configured ←/→ step. Both land exactly on
+  // the requested time instead of a keyframe, so they cost a precise decode
+  // (see seek_tuning.dart). Appended (never reordered): keybind overrides
+  // persist by NAME.
+  fineSeekBackward,
+  fineSeekForward,
+  strictSeekBackward,
+  strictSeekForward,
 }

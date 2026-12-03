@@ -74,6 +74,7 @@ void main() {
           batchId: null,
           mediaId: null,
           uiSortKey: null,
+          placement: null,
         ),
       ],
     );
@@ -222,5 +223,63 @@ void main() {
     final sources = await repo.getSources(existing.id);
     expect(sources.map((s) => s.path), contains('new-dir'));
     expect(sources.map((s) => s.path), isNot(contains('old-dir')));
+  });
+
+  test('import preserves the append stamps that order a custom queue',
+      () async {
+    final repo = DbModule.scenarioRepo;
+
+    final results = await ScenarioCoder().importSection(
+      overwritePayload(
+        name: 'CustomStamps',
+        sources: [
+          {
+            'storageId': 's',
+            'path': 'old-head',
+            'placement': 'head',
+            'createdAt': '2026-01-01T00:00:00.000',
+          },
+          {
+            'storageId': 's',
+            'path': 'new-head',
+            'placement': 'head',
+            'createdAt': '2026-01-02T00:00:00.000',
+          },
+        ],
+        explicitItems: [
+          {
+            'storageId': 's',
+            'path': 'pinned.mp4',
+            'placement': 'head',
+            'batchId': 'batch-9',
+            'addOrder': 7,
+            'createdAt': '2026-01-03T00:00:00.000',
+          },
+        ],
+      ),
+      resolution: TransferResolution.overwrite,
+      skipErrors: false,
+    );
+
+    expect(results.single.ok, isTrue);
+    final scenario = (await repo.getAllScenarios())
+        .singleWhere((s) => s.name == 'CustomStamps');
+
+    final sources = await repo.getSources(scenario.id);
+    expect(
+      sources.firstWhere((s) => s.path == 'old-head').createdAt,
+      DateTime(2026, 1, 1),
+    );
+    expect(
+      sources.firstWhere((s) => s.path == 'new-head').createdAt,
+      DateTime(2026, 1, 2),
+    );
+
+    final item = (await repo.getExplicitItems(scenario.id)).single;
+    expect(item.batchId, 'batch-9');
+    // addOrder is re-derived in JSON order (the writer's contract); the append
+    // stamps above are the ones a custom queue actually orders blocks by.
+    expect(item.addOrder, 1);
+    expect(item.createdAt, DateTime(2026, 1, 3));
   });
 }

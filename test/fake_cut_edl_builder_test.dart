@@ -56,9 +56,9 @@ void main() {
     test('%N% counts UTF-8 BYTES, not characters', () {
       final text = buildFakeCutEdlText(
         plan: plan(<List<int>>[<int>[0, 1000]]),
-        sourcePath: '/media/与室友.mp4',
+        sourcePath: '/media/示例.mp4',
       );
-      final payload = '/media/与室友.mp4';
+      final payload = '/media/示例.mp4';
       final bytes = utf8.encode(payload).length;
       expect(text, contains('%$bytes%$payload,start=0.000,length=1.000'));
       expect(bytes, greaterThan(payload.length));

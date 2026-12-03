@@ -170,7 +170,8 @@ String ftpPlayableUri(FTPStorage storage, List<String> canonicalSegments) {
 ///     rebuild them);
 ///  2. a remote entry — WebDAV via [webdavPlayableUri] (absolute), FTP via
 ///     [ftpPlayableUri] (relative, proxy-prefixed by the player);
-///  3. otherwise the local path form ([playableUri]).
+///  3. a UNC/network shortcut — the share head restored by [_uncPlayableUri];
+///  4. otherwise the local path form ([playableUri]).
 String mediaNodePlayableUri(
   Storage? storage,
   List<String> segments, {
@@ -179,5 +180,55 @@ String mediaNodePlayableUri(
   if (uri != null && uri.isNotEmpty) return uri;
   if (storage is WebDAVStorage) return webdavPlayableUri(storage, segments);
   if (storage is FTPStorage) return ftpPlayableUri(storage, segments);
+  final basePath = storage?.basePath;
+  if (basePath != null && _isUncBase(basePath)) {
+    return _uncPlayableUri(basePath, segments);
+  }
   return playableUri(segments);
+}
+
+/// Whether a storage base path itself names a UNC share (`\\server\share\a.mp4`).
+///
+/// A Windows network shortcut is created with that base (see
+/// `scanLocalStorages`), and it is the only place the `\\` head survives: every
+/// canonical form below the base drops it.
+bool _isUncBase(List<String> basePath) {
+  if (basePath.isEmpty) return false;
+  final head = basePath.first;
+  return head.startsWith(r'\\') || head.startsWith('//');
+}
+
+/// Restores the UNC head a canonical DB path drops.
+///
+/// `canonicalDbPath('\\\\server\\share\\a.mp4')` is `server/share/a.mp4`, so the
+/// bare path form ([playableUri]) is `/server/share/a.mp4` — a SINGLE-rooted
+/// path Windows resolves as relative and length-prefixes into
+/// `\\?\\server\share\a.mp4`, which no filesystem accepts ("Invalid argument").
+/// The row itself carries no marker that distinguishes it from a POSIX root, so
+/// only the storage record can say the base is a share; the head is rebuilt
+/// here, from that base, as the forward-slash UNC form (`//server/share/…`)
+/// that Win32/ffmpeg both accept.
+///
+/// [segments] are accepted in either form: an absolute (base-inclusive) row
+/// keeps its own spelling, a storage-relative one is prefixed with the base.
+/// The match folds case because SMB is case-insensitive.
+String _uncPlayableUri(List<String> basePath, List<String> segments) {
+  final cleaned = segments.where((e) => e.isNotEmpty).toList();
+  if (cleaned.isEmpty) return '';
+  final joined = cleaned.join('/');
+  // An already-marked head (`//…`, `\\…`) needs nothing from the record.
+  if (joined.startsWith('//') || joined.startsWith(r'\\')) return joined;
+
+  final base = basePath
+      .join('/')
+      .replaceAll(r'\', '/')
+      .split('/')
+      .where((e) => e.isNotEmpty)
+      .toList();
+  if (base.isEmpty) return playableUri(cleaned);
+
+  final bool underBase = cleaned.length >= base.length &&
+      List<int>.generate(base.length, (i) => i).every(
+          (i) => cleaned[i].toLowerCase() == base[i].toLowerCase());
+  return '//${(underBase ? cleaned : [...base, ...cleaned]).join('/')}';
 }

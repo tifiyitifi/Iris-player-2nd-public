@@ -169,7 +169,7 @@ void main() {
           case 1:
             name = 'EP${n.toString().padLeft(4, '0')}.mkv';
           case 2:
-            name = '进击的巨人 第$n集.mkv';
+            name = '示例剧集 第$n集.mkv';
           case 3:
             name = 'clip$n.mkv';
           default:

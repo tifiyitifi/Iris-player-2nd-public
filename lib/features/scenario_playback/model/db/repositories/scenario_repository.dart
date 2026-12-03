@@ -14,6 +14,7 @@ import 'package:iris/features/scenario_playback/model/domain/scenario_source_spe
 import 'package:iris/features/scenario_playback/model/domain/scenario_state.dart';
 import 'package:iris/features/scenario_playback/model/enum/exclude_lifetime.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/utils/logger.dart';
@@ -327,6 +328,11 @@ class ScenarioRepository {
     required String path,
     bool recursive = false,
     ScenarioSourceKind kind = ScenarioSourceKind.folder,
+    ScenarioPlacement? placement,
+    bool updatePlacement = false,
+    // Import-only: keep the exported append stamp so a custom queue's
+    // head/tail block recency survives a backup restore.
+    DateTime? createdAt,
   }) async {
     final id = _storedIdentity(storageId: storageId, path: path);
     await db.transaction(() async {
@@ -341,9 +347,26 @@ class ScenarioRepository {
       }
       if (stored != null) {
         // Recursion is the only dimension the UNIQUE key lets vary: promote a
-        // stored non-recursive row instead of dropping the wider scope.
-        if (!stored.recursive && recursive) {
-          await sourcesDao.upsert(stored.copyWith(recursive: true));
+        // stored non-recursive row instead of dropping the wider scope. A
+        // re-add with a head/tail placement also MOVES the existing row, and an
+        // explicit band drop (`updatePlacement`) may deliberately move it back
+        // to the middle (placement null) so a drop on the middle third unpins.
+        final promoteRecursive = !stored.recursive && recursive;
+        final movePlacement =
+            _movesPlacement(stored.placement, placement, updatePlacement);
+        if (promoteRecursive || movePlacement) {
+          // A head/tail re-drop is a new append action (decision 0014), so a
+          // whole-source block moves to the newest end of its block.
+          final rePin = movePlacement && placement != null;
+          await sourcesDao.upsert(stored.copyWith(
+            recursive: promoteRecursive ? true : stored.recursive,
+            // A middle-band drop (`updatePlacement`) writes null; any other
+            // re-add keeps whatever the stored row had.
+            placement: (placement != null || updatePlacement)
+                ? placement
+                : stored.placement,
+            createdAt: rePin ? DateTime.now() : stored.createdAt,
+          ));
         }
         return;
       }
@@ -357,7 +380,8 @@ class ScenarioRepository {
           recursive: recursive,
           sourceKind: kind,
           sortOrder: sortOrder,
-          createdAt: DateTime.now(),
+          placement: placement,
+          createdAt: createdAt ?? DateTime.now(),
         ),
       );
     });
@@ -384,6 +408,8 @@ class ScenarioRepository {
   Future<void> addSources({
     required String scenarioId,
     required List<ScenarioSourceSpec> specs,
+    ScenarioPlacement? placement,
+    bool updatePlacement = false,
   }) async {
     if (specs.isEmpty) return;
     await db.transaction(() async {
@@ -412,8 +438,18 @@ class ScenarioRepository {
         final key = keyOf(spec);
         final stored = storedByKey[key];
         if (stored != null) {
-          if (!stored.recursive && spec.recursive) {
-            await sourcesDao.upsert(stored.copyWith(recursive: true));
+          final promoteRecursive = !stored.recursive && spec.recursive;
+          final movePlacement =
+              _movesPlacement(stored.placement, placement, updatePlacement);
+          if (promoteRecursive || movePlacement) {
+            final rePin = movePlacement && placement != null;
+            await sourcesDao.upsert(stored.copyWith(
+              recursive: promoteRecursive ? true : stored.recursive,
+              placement: (placement != null || updatePlacement)
+                  ? placement
+                  : stored.placement,
+              createdAt: rePin ? DateTime.now() : stored.createdAt,
+            ));
           }
           continue;
         }
@@ -430,6 +466,7 @@ class ScenarioRepository {
             recursive: spec.recursive,
             sourceKind: spec.kind,
             sortOrder: order++,
+            placement: placement,
             createdAt: DateTime.now(),
           ),
         );
@@ -591,6 +628,40 @@ class ScenarioRepository {
   Future<List<ScenarioExplicitItem>> getExplicitItems(String scenarioId) =>
       itemsDao.getByScenario(scenarioId);
 
+  /// Applies a placement move to an already-stored explicit row.
+  ///
+  /// A re-drop onto the head/tail is a NEW append action (decision 0014): the
+  /// row keeps its old `created_at`/`batch_id` otherwise, which made it stay
+  /// inside its original block and below every newer append. A move back to the
+  /// middle keeps the original stamp — that block is base-sorted and never
+  /// reads the append recency.
+  ScenarioExplicitItem _rePinnedItem(
+    ScenarioExplicitItem stored,
+    ScenarioPlacement? placement,
+    String? batchId,
+  ) {
+    if (placement == null) return stored.copyWith(placement: null);
+    return stored.copyWith(
+      placement: placement,
+      batchId: batchId,
+      addOrder: 1,
+      createdAt: DateTime.now(),
+    );
+  }
+
+  /// Whether a repeat add should move the stored row at all.
+  ///
+  /// An explicit head/tail drop is always a new append action — even when the
+  /// row already sits in that block, because "drop it on the head" must make
+  /// it the newest head row. A middle-band drop only matters when the row was
+  /// pinned before.
+  bool _movesPlacement(
+    ScenarioPlacement? stored,
+    ScenarioPlacement? placement,
+    bool updatePlacement,
+  ) =>
+      placement != null || (updatePlacement && stored != placement);
+
   Future<void> addExplicitItem({
     required String scenarioId,
     required String storageId,
@@ -598,6 +669,8 @@ class ScenarioRepository {
     String? batchId,
     int? mediaId,
     String? uiSortKey,
+    ScenarioPlacement? placement,
+    bool updatePlacement = false,
   }) async {
     final existing = await itemsDao.getByScenario(scenarioId);
     // The single-add entry point has to honour the same idempotency the batch
@@ -605,7 +678,18 @@ class ScenarioRepository {
     // the PK, so an insertOnConflictUpdate of an already-present item throws
     // instead of being a no-op (see [addExplicitItems]).
     final key = canonicalKey(storageId, path);
-    if (existing.any((e) => canonicalKey(e.storageId, e.path) == key)) return;
+    final stored = existing
+        .where((e) => canonicalKey(e.storageId, e.path) == key)
+        .firstOrNull;
+    if (stored != null) {
+      // A repeat with a different head/tail drop MOVES the existing row instead
+      // of being silently discarded; `updatePlacement` also lets a middle-band
+      // drop write null back so the row is unpinned.
+      if (_movesPlacement(stored.placement, placement, updatePlacement)) {
+        await itemsDao.upsert(_rePinnedItem(stored, placement, batchId));
+      }
+      return;
+    }
     final maxAdd = existing
         .where((e) => e.batchId == batchId)
         .fold<int>(0, (max, e) => e.addOrder > max ? e.addOrder : max);
@@ -619,9 +703,64 @@ class ScenarioRepository {
         mediaId: mediaId,
         addOrder: maxAdd + 1,
         uiSortKey: uiSortKey,
+        placement: placement,
         createdAt: DateTime.now(),
       ),
     );
+  }
+
+  /// Upserts already-built explicit rows, preserving their append stamps.
+  ///
+  /// Settings transfer is the one caller: the exported JSON carries
+  /// `createdAt`, `batchId` and `placement`, and a custom queue's head/tail
+  /// block order is derived from the stamps. Rebuilding them through
+  /// [addExplicitItem]/[addExplicitItems] stamped `now`, so a backup restore
+  /// reordered the blocks. `addOrder` is still re-derived per batch (the
+  /// writer's contract; JSON order is the as-added order), so a skipped
+  /// duplicate compacts it instead of leaving a gap. Duplicate business keys
+  /// collapse the same way [copyExplicitItems] does.
+  Future<void> addExplicitItemsRaw({
+    required String scenarioId,
+    required List<ScenarioExplicitItem> items,
+  }) async {
+    if (items.isEmpty) return;
+    await db.transaction(() async {
+      final existing = await itemsDao.getByScenario(scenarioId);
+      final storedByKey = {
+        for (final e in existing) canonicalKey(e.storageId, e.path): e,
+      };
+      final seen = storedByKey.keys.toSet();
+      final orderByBatch = <String?, int>{};
+      for (final e in existing) {
+        final current = orderByBatch[e.batchId] ?? 0;
+        if (e.addOrder > current) orderByBatch[e.batchId] = e.addOrder;
+      }
+      for (final item in items) {
+        final key = canonicalKey(item.storageId, item.path);
+        if (!seen.add(key)) {
+          // Same rule as [addExplicitItems]: an imported head/tail placement
+          // re-pins an already-stored row as a new append; a middle row is a
+          // no-op. The duplicate inside the imported list itself is skipped.
+          final stored = storedByKey[key];
+          if (stored != null && item.placement != null) {
+            await itemsDao.upsert(stored.copyWith(
+              placement: item.placement,
+              batchId: item.batchId,
+              addOrder: 1,
+              createdAt: DateTime.now(),
+            ));
+          }
+          continue;
+        }
+        final next = (orderByBatch[item.batchId] ?? 0) + 1;
+        orderByBatch[item.batchId] = next;
+        await itemsDao.upsert(item.copyWith(
+          id: 0,
+          scenarioId: scenarioId,
+          addOrder: next,
+        ));
+      }
+    });
   }
 
   Future<void> removeExplicitItem(int itemId) => itemsDao.deleteItem(itemId);
@@ -653,25 +792,40 @@ class ScenarioRepository {
               String path,
               String? batchId,
               int? mediaId,
-              String? uiSortKey
+              String? uiSortKey,
+              ScenarioPlacement? placement,
             })>
         items,
+    bool updatePlacement = false,
   }) async {
     if (items.isEmpty) return;
     await db.transaction(() async {
       final existing = await itemsDao.getByScenario(scenarioId);
       final orderByBatch = <String?, int>{};
-      final seen = <String>{};
+      final storedByKey = <String, ScenarioExplicitItem>{
+        for (final e in existing) canonicalKey(e.storageId, e.path): e,
+      };
+      final seen = storedByKey.keys.toSet();
       for (final e in existing) {
         final cur = orderByBatch[e.batchId] ?? 0;
         if (e.addOrder > cur) orderByBatch[e.batchId] = e.addOrder;
-        seen.add(canonicalKey(e.storageId, e.path));
       }
       for (final it in items) {
         // The table's UNIQUE(scenario_id, storage_id, path) is NOT the PK, so
         // an insertOnConflictUpdate would throw on a repeat; collapse
-        // duplicates (within the batch and against existing rows) instead.
-        if (!seen.add(canonicalKey(it.storageId, it.path))) continue;
+        // duplicates (within the batch and against existing rows) instead. A
+        // repeat that arrives with a head/tail placement MOVES the stored row.
+        final key = canonicalKey(it.storageId, it.path);
+        if (!seen.add(key)) {
+          final stored = storedByKey[key];
+          if (stored != null &&
+              _movesPlacement(
+                  stored.placement, it.placement, updatePlacement)) {
+            await itemsDao
+                .upsert(_rePinnedItem(stored, it.placement, it.batchId));
+          }
+          continue;
+        }
         final next = (orderByBatch[it.batchId] ?? 0) + 1;
         orderByBatch[it.batchId] = next;
         await itemsDao.upsert(
@@ -684,6 +838,7 @@ class ScenarioRepository {
             mediaId: it.mediaId,
             addOrder: next,
             uiSortKey: it.uiSortKey,
+            placement: it.placement,
             createdAt: DateTime.now(),
           ),
         );

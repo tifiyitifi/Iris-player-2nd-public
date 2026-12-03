@@ -61,6 +61,7 @@ A rule that stops being true is **superseded**, not deleted.
 | VT-14 | Controls present | Both groups | WHEN the panel opens, THE SYSTEM SHALL show the mirror switches, the four rotations and the three color sliders | the panel is the only surface for the feature | `F:video_transform_panel_test#panel renders orientation and color controls` |
 | VT-15 | Toggle writes state | The switch drives the store | WHEN the horizontal mirror switch is tapped, THE SYSTEM SHALL update the store | the UI must be a thin view over state | `F:video_transform_panel_test#toggling the horizontal mirror updates the store` |
 | VT-16 | Reset disabled when neutral | Nothing to clear | WHEN the picture is untouched, THE SYSTEM SHALL disable the reset action | an enabled no-op button reads as a bug | `F:video_transform_panel_test#reset is disabled on the untouched picture` |
+| VT-30 | One global row in a session panel | The gravity switch | WHEN the panel is shown on mobile, THE SYSTEM SHALL present the gravity-orientation switch, read and write the persisted setting, and leave it untouched by every reset | the row is an app preference, not a session adjustment | `F:video_transform_panel_test#the gravity switch appears only on mobile`; `F:video_transform_panel_test#reset all leaves the gravity switch alone`; `D:0009` |
 
 ## PER-ITEM RESET - clearing one control at a time
 

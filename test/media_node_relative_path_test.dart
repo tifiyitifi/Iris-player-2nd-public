@@ -10,7 +10,9 @@ import 'package:iris/features/scenario_playback/model/enum/exclude_scope.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/models/db/db_module.dart';
 import 'package:iris/models/db/storage_path_codec.dart';
+import 'package:iris/models/storages/storage.dart';
 import 'package:iris/utils/path_conv.dart';
+import 'package:iris/features/media_library/services/media_uri.dart';
 
 import 'helpers/sqlite3_loader.dart';
 
@@ -159,5 +161,32 @@ void main() {
       ).toCompanion(),
     ]);
     expect(await storedPaths(), ['Movies/a.mp4']);
+  });
+
+  test('a UNC share row opens with the share head restored', () async {
+    // A network shortcut's base holds the only `\\` marker; the stored row and
+    // its rebuilt domain path are both head-less (`server/share/...`), so the
+    // playable address has to restore the head from the storage record.
+    const basePath = <String>[r'\\server\share'];
+    StoragePathCodec.baseResolver = (id) => id == 'sid' ? basePath : null;
+    await insertFile(r'\\server\share\Movies\a.mp4');
+    expect(await storedPaths(), ['Movies/a.mp4']);
+
+    final row = await DbModule.mediaNodesDao.getByPath('sid', 'Movies/a.mp4');
+    expect(row, isNotNull);
+    final node = MediaNodeDriftAdapter.fromDb(row!);
+    expect(node.path.join('/'), 'server/share/Movies/a.mp4');
+    expect(
+      mediaNodePlayableUri(
+        Storage.local(
+          id: 'sid',
+          type: StorageType.network,
+          name: 'share',
+          basePath: basePath,
+        ),
+        node.path,
+      ),
+      '//server/share/Movies/a.mp4',
+    );
   });
 }

@@ -7,6 +7,7 @@ import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/media_library/model/enum/basic_enum.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario.dart';
 import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/scenario_playback/view/queue/paged_scenario_media_data_source.dart';
@@ -289,6 +290,68 @@ void main() {
       findsOneWidget,
       reason: 'a non-name field is marked the same way',
     );
+  });
+
+  testWidgets('the custom row marks the custom order and a field leaves it',
+      (tester) async {
+    await tester.pump(const Duration(milliseconds: 100));
+    final store = usePlaybackScenarioStore();
+    final created = await DbModule.scenarioRepo.createScenario(name: 'Custom');
+    final scenario = created.copyWith(
+      sortField: ScenarioSortField.name,
+      order: PlaybackOrder.custom,
+    );
+    await DbModule.scenarioRepo.updateScenario(scenario);
+    await store.refreshScenarios();
+    await store.setActiveScenario(scenario.id);
+
+    await openMenu(tester, scenario.id);
+
+    expect(find.text('Custom'), findsOneWidget);
+    expect(
+      find.descendant(of: rowOf('Custom'), matching: find.byType(Icon)),
+      findsNothing,
+      reason: 'custom has no asc/desc arrow: clicking it does not flip',
+    );
+    expect(
+      find.descendant(of: rowOf('Name'), matching: find.byType(Icon)),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Name'));
+    await tester.pumpAndSettle();
+
+    final updated = await DbModule.scenarioRepo.getScenario(scenario.id);
+    expect(updated!.order, PlaybackOrder.sequential);
+    expect(updated.sortField, ScenarioSortField.name);
+  });
+
+  testWidgets('the keep-order row is ON by default and toggles by row tap',
+      (tester) async {
+    await tester.pump(const Duration(milliseconds: 100));
+    final store = usePlaybackScenarioStore();
+    final scenario = await DbModule.scenarioRepo.createScenario(name: 'Lock');
+    await store.refreshScenarios();
+    await store.setActiveScenario(scenario.id);
+
+    await openMenu(tester, scenario.id);
+
+    final row = rowOf('Keep order on override');
+    expect(row, findsOneWidget);
+    expect(
+      tester
+          .widget<Checkbox>(
+            find.descendant(of: row, matching: find.byType(Checkbox)),
+          )
+          .value,
+      isTrue,
+    );
+
+    await tester.tap(find.text('Keep order on override'));
+    await tester.pumpAndSettle();
+
+    final updated = await DbModule.scenarioRepo.getScenario(scenario.id);
+    expect(updated!.keepQueueOrder, isFalse);
   });
 }
 

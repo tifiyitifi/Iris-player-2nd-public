@@ -23,9 +23,11 @@ import 'package:iris/features/scenario_playback/model/domain/scenario_state.dart
 import 'package:iris/features/scenario_playback/model/domain/scenario_workspace_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_list_sort_by.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_manage_sort_by.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/model/db/dao/scenario_queue_index_dao.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
@@ -36,6 +38,7 @@ import 'package:iris/features/tag_play/model/db/dao/video_tag_members_dao.dart';
 import 'package:iris/features/tag_play/model/db/repositories/tag_play_repository.dart';
 import 'package:iris/features/virtual_media/service/vm_membership_pin.dart';
 import 'package:iris/features/virtual_media/service/vm_overlay_service.dart';
+import 'package:uuid/uuid.dart';
 import 'package:iris/models/db/db_module.dart';
 import 'package:iris/models/store/app_state.dart' show Repeat;
 import 'package:iris/store/persistent_store.dart';
@@ -195,6 +198,22 @@ class PlaybackScenarioStore
   /// locate, single-item seek) funnels through [ensureQueueIndex].
   final Map<String, ({String signature, Future<int> build})>
       _queueIndexBuildsInFlight = {};
+
+  /// Viewport hint carried by [notifyQueueRefetch] (decision 0010).
+  ///
+  /// Carries a monotonically increasing [seq] so EVERY mounted queue surface
+  /// (the desktop dock and the full-screen queue can coexist) may reveal once
+  /// for the same append, while an unrelated later refresh (same [seq]) never
+  /// re-moves a view that already consumed it. Expires as a backstop so a hint
+  /// whose view never consumed it cannot move an unrelated refresh much later.
+  ({int seq, QueueReveal reveal, String scenarioId, DateTime at})?
+      _pendingReveal;
+  int _revealSeq = 0;
+  static const Duration _pendingRevealTtl = Duration(seconds: 20);
+
+  /// Sequence of the newest reveal hint. A data source that mounts later seeds
+  /// its consumed seq with this value, so it cannot reveal a drop it never saw.
+  int get revealSeq => _revealSeq;
 
   /// Meta keys for cross-restart index bookkeeping (see [AppMetaDao]).
   static const _kMediaContentRevision = 'media_content_revision';
@@ -378,9 +397,7 @@ class PlaybackScenarioStore
     _touchRecentIndexUse(scenarioId);
     final signature = await _indexSignature(scenarioId);
     final existing = _queueIndexBuilds[scenarioId];
-    if (existing != null &&
-        existing.buildId > 0 &&
-        existing.signature == signature) {
+    if (existing != null && existing.signature == signature) {
       // The database is SHARED with the other windows, so the generation this
       // window cached may have moved on since: another window rebuilds the same
       // scenario (a newer build id) or its retention pass evicts it. Every
@@ -398,6 +415,11 @@ class PlaybackScenarioStore
         }
         return live;
       }
+      // A build that legitimately produced no index (custom order, or an empty
+      // stream) must stay cached: re-building on every page read would walk the
+      // library again. A real content change moves the signature, and a window
+      // that builds one is caught by the `live` check above.
+      if (existing.buildId == 0) return 0;
       _queueIndexBuilds.remove(scenarioId);
     }
     // Cold start: the in-memory map is empty, but the persisted generation may
@@ -882,8 +904,43 @@ class PlaybackScenarioStore
   /// persisted generation. Definition edits (append / override) already change
   /// the edited scenario's own definition digest, so routing them through the
   /// media revision would needlessly rebuild every OTHER scenario too.
-  Future<void> notifyQueueRefetch() async {
+  ///
+  /// [reveal] is a one-shot hint (decision 0010): a batch appended to the head or
+  /// tail of a long queue can land outside the visible page, so the open view
+  /// must move there once. Ordinary content refreshes pass [QueueReveal.none] and
+  /// keep the viewport.
+  Future<void> notifyQueueRefetch({
+    QueueReveal reveal = QueueReveal.none,
+    String? scenarioId,
+  }) async {
+    if (reveal != QueueReveal.none && scenarioId != null) {
+      _pendingReveal = (
+        seq: ++_revealSeq,
+        reveal: reveal,
+        scenarioId: scenarioId,
+        at: DateTime.now(),
+      );
+    }
     set(state.copyWith(sourceScanRevision: state.sourceScanRevision + 1));
+  }
+
+  /// The reveal hint for [scenarioId] newer than [sinceSeq], or null.
+  ///
+  /// NOT self-consuming: every queue surface mounted for the same scenario
+  /// records the returned [seq] and reveals once. A hint for another scenario is
+  /// left in place, so the wrong surface cannot eat the other's reveal.
+  ({int seq, QueueReveal reveal})? pendingQueueReveal(
+    String scenarioId, {
+    required int sinceSeq,
+  }) {
+    final pending = _pendingReveal;
+    if (pending == null || pending.scenarioId != scenarioId) return null;
+    if (pending.seq <= sinceSeq) return null;
+    if (DateTime.now().difference(pending.at) > _pendingRevealTtl) {
+      _pendingReveal = null;
+      return null;
+    }
+    return (seq: pending.seq, reveal: pending.reveal);
   }
 
   /// Signals that the ACTIVE scenario's definition changed so EVERY playback
@@ -1119,13 +1176,63 @@ class PlaybackScenarioStore
     if (id == null) return;
     final scenario = await _repo.getScenario(id);
     if (scenario == null) return;
+    // Choosing a concrete field is an explicit exit from shuffle AND from the
+    // custom head/tail mode; the placements stay persisted but stop applying.
+    final leavingMode = scenario.order != PlaybackOrder.sequential;
     await _repo.updateScenario(
-      scenario.copyWith(sortField: field, sortDirection: direction),
+      scenario.copyWith(
+        sortField: field,
+        sortDirection: direction,
+        order: PlaybackOrder.sequential,
+      ),
     );
+    if (leavingMode) {
+      final s = await _repo.getState(id);
+      await _repo.updateState(
+        (s ?? ScenarioState(scenarioId: id)).copyWith(shuffleSeed: null),
+      );
+    }
     await refreshScenarios();
     // Order-affecting definition change: signal re-resolution (and derived
     // index rebuild) like the other definition mutations.
     await bumpPlaybackVersion();
+  }
+
+  /// Switches the active scenario to the custom (head/middle/tail) order.
+  ///
+  /// The current field/direction becomes the custom base order. Leaving shuffle
+  /// normalises the base direction to ASC, exactly the direction shuffle itself
+  /// was built on ([ScenarioResolver.baseDirectionOf]).
+  Future<void> setCustomOrder() async {
+    final id = _activeIdOrNull('setCustomOrder');
+    if (id == null) return;
+    final scenario = await _repo.getScenario(id);
+    if (scenario == null || scenario.order == PlaybackOrder.custom) return;
+    final s = await _repo.getState(id);
+    await _repo.updateScenario(
+      scenario.copyWith(
+        order: PlaybackOrder.custom,
+        sortDirection: scenario.order == PlaybackOrder.shuffled
+            ? SortDirection.asc
+            : scenario.sortDirection,
+      ),
+    );
+    await _repo.updateState(
+      (s ?? ScenarioState(scenarioId: id)).copyWith(shuffleSeed: null),
+    );
+    await refreshScenarios();
+    await bumpPlaybackVersion();
+  }
+
+  /// Toggles [Scenario.keepQueueOrder]: whether an override keeps this
+  /// scenario's sort/shuffle mode instead of adopting the source view's sort.
+  Future<void> setKeepQueueOrder(bool value) async {
+    final id = _activeIdOrNull('setKeepQueueOrder');
+    if (id == null) return;
+    final scenario = await _repo.getScenario(id);
+    if (scenario == null) return;
+    await _repo.updateScenario(scenario.copyWith(keepQueueOrder: value));
+    await refreshScenarios();
   }
 
   /// Applies a queue-generation rule captured from a source view (files-paged
@@ -1133,6 +1240,10 @@ class PlaybackScenarioStore
   /// rule as [Scenario.originalSortField] so the order menu's "Original" can
   /// restore it. Called on override-style population (folder/lib/multi-select
   /// replace), never on append.
+  ///
+  /// While [Scenario.keepQueueOrder] is ON (the default) or the order is custom,
+  /// only the captured rule is recorded — the live sort/shuffle mode is the
+  /// user's queue choice and MUST survive a new batch.
   Future<void> applyQueueGenerationRule({
     required ScenarioSortField sortField,
     required SortDirection sortDirection,
@@ -1141,6 +1252,11 @@ class PlaybackScenarioStore
     if (id == null) return;
     final scenario = await _repo.getScenario(id);
     if (scenario == null) return;
+    if (scenario.keepQueueOrder || scenario.order == PlaybackOrder.custom) {
+      await _repo.updateScenario(scenario.copyWith(originalSortField: sortField));
+      await refreshScenarios();
+      return;
+    }
     final s = await _repo.getState(id);
     await _repo.updateScenario(
       scenario.copyWith(
@@ -1376,10 +1492,19 @@ class PlaybackScenarioStore
   /// Each [ScenarioSourceSpec] carries its OWN [ScenarioSourceKind] ([folder] /
   /// [file]), so a batch may mix whole directories with individually picked
   /// files without either shape being silently coerced into the other.
-  Future<void> addSources({required List<ScenarioSourceSpec> specs}) async {
+  Future<void> addSources({
+    required List<ScenarioSourceSpec> specs,
+    ScenarioPlacement? placement,
+    bool updatePlacement = false,
+  }) async {
     final id = _activeIdOrNull('addSources');
     if (id == null) return;
-    await _repo.addSources(scenarioId: id, specs: specs);
+    await _repo.addSources(
+      scenarioId: id,
+      specs: specs,
+      placement: placement,
+      updatePlacement: updatePlacement,
+    );
   }
 
   Future<void> addExplicitInclude({
@@ -1419,17 +1544,28 @@ class PlaybackScenarioStore
   Future<void> addExplicitItemsFor({
     required String scenarioId,
     required List<({String storageId, String path})> items,
+    ScenarioPlacement? placement,
+    bool updatePlacement = false,
   }) {
+    // A head/tail drop is ONE append action and must stay one block even when
+    // the insert loop crosses a clock second (the legacy fallback keyed on
+    // `created_at` seconds split a large drop and could rotate the head
+    // batch). Middle drops keep the null batch so their global addOrder
+    // timeline is unchanged.
+    final String? batchId =
+        placement == null ? null : const Uuid().v4();
     return _repo.addExplicitItems(
       scenarioId: scenarioId,
+      updatePlacement: updatePlacement,
       items: [
         for (final i in items)
           (
             storageId: i.storageId,
             path: i.path,
-            batchId: null,
+            batchId: batchId,
             mediaId: null,
             uiSortKey: null,
+            placement: placement,
           ),
       ],
     );

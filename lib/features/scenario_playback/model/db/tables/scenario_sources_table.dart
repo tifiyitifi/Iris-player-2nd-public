@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 
 /// A Scenario-owned bulk media producer (C4). NOT a global MediaSource.
@@ -24,6 +25,9 @@ class ScenarioSourcesTable extends Table {
 
   /// Insertion timeline within the scenario (A4): max+1, never reused.
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+
+  /// Head/tail pinning used only by the custom order mode; NULL = middle.
+  TextColumn get placement => textEnum<ScenarioPlacement>().nullable()();
 
   DateTimeColumn get createdAt => dateTime().nullable()();
 

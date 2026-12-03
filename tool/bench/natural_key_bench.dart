@@ -117,7 +117,7 @@ String _nameFor(int slot) {
         '${(slot % 1000).toString().padLeft(3, '0')}.mkv';
   }
   if (slot % 99991 == 0) return 'rec${slot}1234567890123.dat';
-  return '进击的巨人 第$ep集 第${slot % 100}话.mkv';
+  return '示例剧集 第$ep集 第${slot % 100}话.mkv';
 }
 
 String _esc(String s) => s.replaceAll("'", "''");
@@ -822,7 +822,7 @@ void main() {
       'ep2.mp4', 'ep10.mp4', 'EP2.MKV',
       'a1.mkv', 'a01.mkv', 'a001.mkv', 'a.mkv', 'A.mkv',
       '007.mkv', '7.mkv', '12345678901234.mkv', '99999999999999999999.mkv',
-      '进击的巨人 第2集.mkv', '进击的巨人 第10集.mkv',
+      '示例剧集 第2集.mkv', '示例剧集 第10集.mkv',
       '.hidden', ' space.mkv', 'a b.mkv', 'ab.mkv',
     ];
 

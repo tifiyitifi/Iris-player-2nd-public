@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:iris/features/media_library/model/enum/basic_enum.dart';
 import 'package:iris/features/media_library/model/media_lib/media_node.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_append_actions.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/l10n/app_localizations.dart';
@@ -40,6 +44,13 @@ void main() {
     await store.clearSources(sys.id);
     await store.clearExplicitItems(sys.id);
     await store.clearTemporaryExcludes(sys.id);
+    final fresh = await DbModule.scenarioRepo.getScenario(sys.id);
+    await DbModule.scenarioRepo.updateScenario(fresh!.copyWith(
+      order: PlaybackOrder.sequential,
+      sortField: ScenarioSortField.name,
+      sortDirection: SortDirection.asc,
+      keepQueueOrder: true,
+    ));
   });
 
   Future<void> seedFile(String storageId, String p) async {
@@ -222,5 +233,107 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  group('custom head/tail placement', () {
+    test('a head drop switches to custom and pins files + folders', () async {
+      final store = usePlaybackScenarioStore();
+      final sys = await store.ensureSystemPlayingScenario();
+      await seedFile('s', 'a/x.mp4');
+
+      await ScenarioAppendActions.appendToDefaultScenario(
+        [fileItem('s', 'b.mp4')],
+        directories: const [
+          (
+            storageId: 's',
+            path: 'a',
+            recursive: true,
+            kind: ScenarioSourceKind.folder,
+          ),
+        ],
+        placement: ScenarioPlacement.head,
+      );
+
+      final scenario = await DbModule.scenarioRepo.getScenario(sys.id);
+      expect(scenario!.order, PlaybackOrder.custom);
+      final srcs = await store.getSources(sys.id);
+      expect(srcs.single.placement, ScenarioPlacement.head);
+      final items = await DbModule.scenarioRepo.getExplicitItems(sys.id);
+      expect(items.single.placement, ScenarioPlacement.head);
+    });
+
+    test('a head drop stamps one batch id across the whole batch', () async {
+      final store = usePlaybackScenarioStore();
+      final sys = await store.ensureSystemPlayingScenario();
+
+      await store.addExplicitItemsFor(
+        scenarioId: sys.id,
+        items: const [
+          (storageId: 's', path: 'a.mp4'),
+          (storageId: 's', path: 'b.mp4'),
+        ],
+        placement: ScenarioPlacement.head,
+      );
+
+      final items = await DbModule.scenarioRepo.getExplicitItems(sys.id);
+      expect(items, hasLength(2));
+      expect(items.map((e) => e.batchId).toSet(), hasLength(1),
+          reason: 'one append action must stay one block even across a second');
+      expect(items.first.batchId, isNotNull);
+    });
+
+    test('the menu append lands on the tail only in the custom order',
+        () async {
+      final store = usePlaybackScenarioStore();
+      final sys = await store.ensureSystemPlayingScenario();
+
+      // Sequential: the policy is inert.
+      await ScenarioAppendActions.appendToDefaultScenario(
+        [fileItem('s', 'a.mp4')],
+        defaultToTailInCustom: true,
+      );
+      expect(
+        (await DbModule.scenarioRepo.getExplicitItems(sys.id)).single.placement,
+        isNull,
+      );
+      expect((await DbModule.scenarioRepo.getScenario(sys.id))!.order,
+          PlaybackOrder.sequential);
+
+      // Custom: the menu append is pinned to the tail.
+      await DbModule.scenarioRepo.updateScenario(
+        (await DbModule.scenarioRepo.getScenario(sys.id))!
+            .copyWith(order: PlaybackOrder.custom),
+      );
+      await ScenarioAppendActions.appendToDefaultScenario(
+        [fileItem('s', 'b.mp4')],
+        defaultToTailInCustom: true,
+      );
+      final items = await DbModule.scenarioRepo.getExplicitItems(sys.id);
+      expect(
+        {for (final i in items) i.path: i.placement},
+        {'a.mp4': null, 'b.mp4': ScenarioPlacement.tail},
+      );
+    });
+
+    test('the drag middle band keeps the current order and adds no pin',
+        () async {
+      final store = usePlaybackScenarioStore();
+      final sys = await store.ensureSystemPlayingScenario();
+      await DbModule.scenarioRepo.updateScenario(
+        (await DbModule.scenarioRepo.getScenario(sys.id))!
+            .copyWith(order: PlaybackOrder.custom),
+      );
+
+      await ScenarioAppendActions.appendToDefaultScenario(
+        [fileItem('s', 'a.mp4')],
+      );
+
+      expect(
+        (await DbModule.scenarioRepo.getExplicitItems(sys.id)).single.placement,
+        isNull,
+      );
+      expect((await DbModule.scenarioRepo.getScenario(sys.id))!.order,
+          PlaybackOrder.custom);
+    });
   });
 }

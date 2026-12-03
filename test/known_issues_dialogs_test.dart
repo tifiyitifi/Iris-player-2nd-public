@@ -62,6 +62,17 @@ void main() {
   });
 
   group('KnownIssuesDialog', () {
+    testWidgets('the dial speed toggle fallback is listed as a known issue',
+        (tester) async {
+      late List<KnownIssueSection> sections;
+      await _pumpDialogOpener(tester, (ctx) async {
+        sections = knownIssueSections(t: AppLocalizations.of(ctx)!);
+      });
+      final text = sections.map((s) => '${s.header}\n${s.body}').join('\n');
+      expect(text, contains('ring dial speed corner'));
+      expect(text, contains('long-press transient speed'));
+    });
+
     testWidgets('opens with every entry, including the desktop close note',
         (tester) async {
       await _pumpDialogOpener(tester, showKnownIssuesDialog);

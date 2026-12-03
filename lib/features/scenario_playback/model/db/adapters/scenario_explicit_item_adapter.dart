@@ -14,6 +14,7 @@ extension ScenarioExplicitItemAdapter on ScenarioExplicitItem {
       mediaId: row.mediaId,
       addOrder: row.addOrder,
       uiSortKey: row.uiSortKey,
+      placement: row.placement,
       createdAt: row.createdAt,
     );
   }
@@ -29,6 +30,7 @@ extension ScenarioExplicitItemAdapter on ScenarioExplicitItem {
       mediaId: Value(mediaId),
       addOrder: Value(addOrder),
       uiSortKey: Value(uiSortKey),
+      placement: Value(placement),
       createdAt: Value(createdAt),
     );
   }

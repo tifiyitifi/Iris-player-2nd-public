@@ -503,6 +503,14 @@ class PagedScenarioPreviewDataSource
           disabled: captured == null,
         ),
         _sortItem(
+          context,
+          ScenarioOrderChoice.custom,
+          t.scn_sort_custom,
+          current,
+          direction,
+          showArrow: false,
+        ),
+        _sortItem(
             context, ScenarioOrderChoice.name, t.scn_sort_name, current, direction),
         _sortItem(context, ScenarioOrderChoice.modifiedAt, t.scn_sort_modified,
             current, direction),
@@ -555,6 +563,7 @@ class PagedScenarioPreviewDataSource
     ScenarioOrderChoice current,
     SortDirection direction, {
     bool disabled = false,
+    bool showArrow = true,
   }) {
     final selected = choice == current;
     return PopupMenuItem(
@@ -564,7 +573,7 @@ class PagedScenarioPreviewDataSource
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label),
-          if (selected)
+          if (selected && showArrow)
             Icon(
               direction == SortDirection.asc
                   ? Icons.arrow_upward
@@ -648,12 +657,29 @@ class PagedScenarioPreviewDataSource
       return;
     }
 
+    if (choice == ScenarioOrderChoice.custom) {
+      _sortConfig = _sortConfig.copyWith(
+        order: PlaybackOrder.custom,
+        shuffleSeed: () => null,
+        sortDirection: _sortConfig.shuffled
+            ? SortDirection.asc
+            : _sortConfig.sortDirection,
+      );
+      await fetchPage(0, pageSize);
+      return;
+    }
+
     // Leaving shuffled back to a concrete order (local only).
     if (_sortConfig.shuffled) {
       _sortConfig = _sortConfig.copyWith(
         order: PlaybackOrder.sequential,
         shuffleSeed: () => null,
       );
+    }
+
+    // Choosing a concrete field is an explicit exit from custom too.
+    if (_sortConfig.order == PlaybackOrder.custom) {
+      _sortConfig = _sortConfig.copyWith(order: PlaybackOrder.sequential);
     }
 
     final sortField = _sortConfig.sortField;
@@ -761,6 +787,9 @@ class PagedScenarioPreviewDataSource
         order: PlaybackOrder.sequential,
         shuffleSeed: () => null,
       );
+    }
+    if (_sortConfig.order == PlaybackOrder.custom) {
+      _sortConfig = _sortConfig.copyWith(order: PlaybackOrder.sequential);
     }
     final target = field ?? _sortConfig.sortField;
     _sortConfig = _sortConfig.copyWith(

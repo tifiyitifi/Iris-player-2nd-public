@@ -23,6 +23,7 @@ import 'package:iris/features/scenario_playback/model/enum/exclude_lifetime.dart
 import 'package:iris/features/scenario_playback/model/enum/exclude_rule_kind.dart';
 import 'package:iris/features/scenario_playback/model/enum/exclude_scope.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_layout.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_profile.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
@@ -256,6 +257,11 @@ class PagedScenarioMediaDataSource
   /// False until the first landed fetch seeded [_followRowKey].
   bool _followRowSeeded = false;
 
+  /// Newest append-reveal hint this surface has already handled (decision
+  /// 0010). Several surfaces can share one scenario (dock + full-screen queue),
+  /// and each must reveal the same append exactly once.
+  int _lastRevealSeq = 0;
+
   /// Tag-view position listener (only mounted while a tag view is active), so
   /// jumping/stepping inside the view also updates [currentItemToken].
   VoidCallback? _tagStatusUnsub;
@@ -286,6 +292,9 @@ class PagedScenarioMediaDataSource
   }) {
     _lastPageSize = _store.state.playingScenarioQueuePageSize;
     _lastSourceScanRevision = _store.state.sourceScanRevision;
+    // Mounting is not "an append I saw": a hint raised before this surface
+    // existed must not move a view the user just opened.
+    _lastRevealSeq = _store.revealSeq;
     _storeSub = _store.stream.listen((state) {
       // A switch of the playing item is what the "follow on switch" option
       // reacts to. Announced on its OWN, without re-fetching a page: the page
@@ -311,7 +320,7 @@ class PagedScenarioMediaDataSource
       // explicitly) so this cannot double-resolve.
       if (state.sourceScanRevision != _lastSourceScanRevision) {
         _lastSourceScanRevision = state.sourceScanRevision;
-        unawaited(_refetchKeepingPage('sourceScanRevision'));
+        unawaited(_refetchOnSignal('sourceScanRevision'));
       }
     });
     // Tag-view reactivity: entering/exiting a tag view while the queue page
@@ -604,6 +613,35 @@ class PagedScenarioMediaDataSource
     final last = _totalItems <= 0 ? 0 : totalPages - 1;
     if (last == _currentPage) return;
     await fetchPage(last, pageSize);
+  }
+
+  /// Re-fetch after a `notifyQueueRefetch` signal.
+  ///
+  /// Ordinary content refreshes keep the viewport. An append that carries a
+  /// reveal hint (decision 0010) moves to the end it landed on ONCE, so a batch
+  /// pinned to the head/tail of a long queue cannot stay invisible.
+  Future<void> _refetchOnSignal(String reason) async {
+    final hint = _store.pendingQueueReveal(
+      scenarioId,
+      sinceSeq: _lastRevealSeq,
+    );
+    if (hint != null) _lastRevealSeq = hint.seq;
+    final reveal = hint?.reveal ?? QueueReveal.none;
+    final start = _currentPage;
+    await _refetchKeepingPage(reason);
+    if (reveal == QueueReveal.none) return;
+    // A newer navigation claimed the viewport while this one was resolving.
+    if (_currentPage != start) return;
+    final target = revealTargetPage(
+      reveal,
+      totalItems: _totalItems,
+      pageSize: pageSize,
+      currentPage: _currentPage,
+    );
+    if (target == null) return;
+    // CLOSE_DEBUG_LOG
+    areaKeyLog.d('queue reveal $reveal page=$target reason=$reason');
+    await fetchPage(target, pageSize);
   }
 
   /// Recomputes [_redundantExplicitKeys] for the just-resolved page.
@@ -1202,6 +1240,7 @@ class PagedScenarioMediaDataSource
     );
     final direction = scenario?.sortDirection ?? SortDirection.asc;
     final sourceInternalFirst = scenario?.sourceInternalFirst ?? false;
+    final keepQueueOrder = scenario?.keepQueueOrder ?? true;
     final isDedup = scenario?.duplicatePolicy == DuplicatePolicy.deduplicate;
     final captured = scenario?.originalSortField;
     final t = getLocalizations(context);
@@ -1230,6 +1269,16 @@ class PagedScenarioMediaDataSource
           direction,
           disabled: captured == null,
         ),
+        // Custom: the current field/direction stays the base order; appended
+        // batches are pinned to the head/tail by the drop zones.
+        _sortItem(
+          context,
+          ScenarioOrderChoice.custom,
+          t.scn_order_custom,
+          current,
+          direction,
+          showArrow: false,
+        ),
         _sortItem(
             context, ScenarioOrderChoice.name, t.scn_order_name, current, direction),
         _sortItem(context, ScenarioOrderChoice.modifiedAt, t.scn_order_modified,
@@ -1239,6 +1288,14 @@ class PagedScenarioMediaDataSource
         _sortItem(context, ScenarioOrderChoice.sizeInBytes, t.scn_order_size,
             current, direction),
         const PopupMenuDivider(),
+        _checkboxItem(
+          t.scn_keep_queue_order,
+          keepQueueOrder,
+          onToggle: () async {
+            await _store.setKeepQueueOrder(!keepQueueOrder);
+            await fetchPage(0, pageSize);
+          },
+        ),
         _checkboxItem(
           t.scn_source_internal_first,
           sourceInternalFirst,
@@ -1269,6 +1326,7 @@ class PagedScenarioMediaDataSource
     ScenarioOrderChoice current,
     SortDirection direction, {
     bool disabled = false,
+    bool showArrow = true,
   }) {
     final selected = choice == current;
     return PopupMenuItem(
@@ -1278,7 +1336,7 @@ class PagedScenarioMediaDataSource
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label),
-          if (selected)
+          if (selected && showArrow)
             Icon(
               direction == SortDirection.asc
                   ? Icons.arrow_upward
@@ -1352,6 +1410,12 @@ class PagedScenarioMediaDataSource
       } else {
         await _store.toggleShuffle();
       }
+      await fetchPage(0, pageSize);
+      return;
+    }
+
+    if (choice == ScenarioOrderChoice.custom) {
+      await _store.setCustomOrder();
       await fetchPage(0, pageSize);
       return;
     }

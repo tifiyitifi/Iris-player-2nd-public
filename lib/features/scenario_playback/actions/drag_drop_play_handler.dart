@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter/widgets.dart' show BuildContext, Navigator;
 import 'package:iris/features/media_library/model/enum/basic_enum.dart'
     show SortDirection;
 import 'package:iris/features/media_library/model/enum/media_lib_sources.dart'
@@ -21,6 +21,8 @@ import 'package:iris/features/scenario_playback/actions/media_revision_actions.d
 import 'package:iris/features/scenario_playback/actions/scenario_append_actions.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_override_actions.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
+import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/models/db/db_module.dart';
@@ -38,6 +40,7 @@ import 'package:iris/utils/get_localizations.dart';
 import 'package:iris/utils/logger.dart';
 import 'package:iris/utils/path_conv.dart';
 import 'package:iris/widgets/dialogs/show_confirm_suppressible_dialog.dart';
+import 'package:iris/widgets/dialogs/show_message_dialog.dart';
 import 'package:iris/widgets/popups/storages/db/storages_utils/storage_utils.dart';
 
 final _log = AreaKeyLog(LogKeys.legacyScenario);
@@ -45,18 +48,60 @@ final _log = AreaKeyLog(LogKeys.legacyScenario);
 /// Kind of a single dropped filesystem target after a stat.
 enum DragDropEntryKind { directory, file, ignored }
 
-/// Which play action a drop must perform, decided by the vertical zone the
-/// pointer sits in (PotPlayer-style): the top strip APPENDS to the play queue,
-/// the rest OVERRIDES playback.
-enum DragDropZone { append, override }
+/// Which play action a drop must perform, decided by the drop position inside
+/// the player (PotPlayer-style):
+///
+/// - the top strip APPENDS to the play queue and its horizontal 35/30/35 bands
+///   pick head / current-order / tail;
+/// - the rest OVERRIDES playback.
+enum DragDropZone {
+  /// Top strip, left 35%: switch to the custom order and pin the batch to the
+  /// queue head.
+  appendHead,
+
+  /// Top strip, middle 30%: keep the current order and merge the batch.
+  appendMiddle,
+
+  /// Top strip, right 35%: switch to the custom order and pin the batch to the
+  /// queue tail.
+  appendTail,
+
+  /// Below the strip: override the workspace and play.
+  override,
+}
+
+extension DragDropZoneX on DragDropZone {
+  /// True for every append band (head / middle / tail).
+  bool get isAppend => this != DragDropZone.override;
+
+  /// The head/tail pinning this zone requests; null = the ordinary middle.
+  ScenarioPlacement? get placement => switch (this) {
+        DragDropZone.appendHead => ScenarioPlacement.head,
+        DragDropZone.appendTail => ScenarioPlacement.tail,
+        DragDropZone.appendMiddle || DragDropZone.override => null,
+      };
+
+  /// Which end an open queue view must reveal after this band's append
+  /// (decision 0010). The middle band deliberately keeps the viewport.
+  QueueReveal get reveal => switch (this) {
+        DragDropZone.appendHead => QueueReveal.head,
+        DragDropZone.appendTail => QueueReveal.tail,
+        DragDropZone.appendMiddle || DragDropZone.override => QueueReveal.none,
+      };
+}
 
 /// Default share of the player height that appends (PotPlayer uses 30%).
-const double kDropAppendPercentDefault = 30;
+const double kDropAppendPercentDefault = 35;
 
 /// Hard lower/upper bounds of the append-zone split, regardless of any
 /// configured value.
 const double kDropAppendPercentMin = 10;
 const double kDropAppendPercentMax = 90;
+
+/// Horizontal split of the append strip: left 35% head, middle 30% current
+/// order, right 35% tail.
+const double kDropAppendHeadFraction = 0.35;
+const double kDropAppendTailFraction = 0.65;
 
 /// Clamps a configured append-zone percentage into the hard bounds; a missing
 /// value degrades to [kDropAppendPercentDefault].
@@ -64,19 +109,34 @@ double clampDropAppendPercent(double? value) => (value ?? kDropAppendPercentDefa
     .clamp(kDropAppendPercentMin, kDropAppendPercentMax)
     .toDouble();
 
-/// Pure zone decision for a drop. [localY] is relative to the top of the drop
-/// target and [boxHeight] is that target's height; an unknown/zero height
-/// degrades to [DragDropZone.override] (the safe "play" default).
+/// Pure zone decision for a drop. [localX]/[localY] are relative to the top-left
+/// of the drop target and [boxWidth]/[boxHeight] are that target's size.
+///
+/// An unknown/zero size degrades to [DragDropZone.override] (the safe "play"
+/// default); inside the top strip an unknown horizontal fraction degrades to the
+/// middle band (the ordinary append).
 DragDropZone resolveDropZone({
+  required double localX,
   required double localY,
+  required double boxWidth,
   required double boxHeight,
   required double appendPercent,
 }) {
-  if (boxHeight <= 0 || !boxHeight.isFinite) return DragDropZone.override;
+  if (boxHeight <= 0 ||
+      !boxHeight.isFinite ||
+      boxWidth <= 0 ||
+      !boxWidth.isFinite) {
+    return DragDropZone.override;
+  }
   final threshold = clampDropAppendPercent(appendPercent) / 100.0;
-  final fraction = localY / boxHeight;
-  if (fraction.isNaN) return DragDropZone.override;
-  return fraction < threshold ? DragDropZone.append : DragDropZone.override;
+  final fractionY = localY / boxHeight;
+  if (fractionY.isNaN) return DragDropZone.override;
+  if (fractionY >= threshold) return DragDropZone.override;
+  final fractionX = localX / boxWidth;
+  if (fractionX.isNaN) return DragDropZone.appendMiddle;
+  if (fractionX < kDropAppendHeadFraction) return DragDropZone.appendHead;
+  if (fractionX < kDropAppendTailFraction) return DragDropZone.appendMiddle;
+  return DragDropZone.appendTail;
 }
 
 /// Pure classifier: a dropped target is a directory, a playable file, or
@@ -553,10 +613,17 @@ abstract final class DragDropPlayHandler {
         defaultDontAsk: true,
       );
       // Suppressed ids auto-confirm (silent continue); the in-scope subset is
-      // still what plays. When nothing survives, stop without a misleading
-      // force-append prompt.
+      // still what plays. When nothing survives, say so: returning silently
+      // left the user staring at an unchanged queue ("the drop did nothing").
       if (!proceed || !context.mounted) return;
-      if (!report.hasScopedMedia) return;
+      if (!report.hasScopedMedia) {
+        final navigator = Navigator.of(context, rootNavigator: true);
+        await showMessageDialog(
+          navigator,
+          message: getLocalizations(context).dragdrop_scope_empty_body,
+        );
+        return;
+      }
     }
 
     if (!context.mounted) return;
@@ -565,13 +632,24 @@ abstract final class DragDropPlayHandler {
         if (file.matchesBrowseScope(scope)) file,
     ];
 
-    // Top zone: append to the queue (same semantics as storagedb/lib "append to
-    // play"), without starting playback. Bottom zone: override the workspace
-    // and play immediately.
-    if (zone == DragDropZone.append) {
-      await ScenarioAppendActions.appendToDefaultScenario(
+    // Append bands: the horizontal 35/30/35 split decides head / current order /
+    // tail. The bottom zone overrides the workspace and plays immediately.
+    if (zone.isAppend) {
+      // The band's head/tail choice is kept, and the append reports how the
+      // queue actually changed: a silent append (plus a repeat add that only
+      // upserts a row the queue already had) is indistinguishable from "the
+      // drop did nothing".
+      await ScenarioAppendActions.appendToDefaultScenarioWithFeedback(
+        context,
         inScopeFiles,
         directories: specs,
+        skipGate: true,
+        placement: zone.placement,
+        defaultToTailInCustom: false,
+        reveal: zone.reveal,
+        // The band IS the user's placement choice: the middle band (null) must
+        // be able to move an already-pinned row back (decision 0009/0002).
+        updatePlacement: true,
       );
       return;
     }

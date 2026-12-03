@@ -486,6 +486,7 @@ class Player extends HookWidget {
         useAppStore().select(context, (s) => s.dropAppendZonePercent);
     final dropHoverFraction = useState<double?>(null);
     final dropBoxHeight = useRef<double>(0);
+    final dropBoxWidth = useRef<double>(0);
 
     final bool dropGateOn = isDesktop && DragDropGate.enabled;
 
@@ -508,7 +509,9 @@ class Player extends HookWidget {
         // same-folder queue below byte-for-byte.
         if (dropGateOn) {
           final zone = resolveDropZone(
+            localX: details.localPosition.dx,
             localY: details.localPosition.dy,
+            boxWidth: dropBoxWidth.value,
             boxHeight: dropBoxHeight.value,
             appendPercent: dropZonePercent,
           );
@@ -580,6 +583,7 @@ class Player extends HookWidget {
             // Drop-zone split is relative to the player area; keep it in sync
             // with the drop callbacks' local coordinates.
             dropBoxHeight.value = windowSize.height;
+            dropBoxWidth.value = windowSize.width;
             final double physicalWidth = View.of(context).physicalSize.width;
             final double scaleFactor = windowSize.width > 0 &&
                     windowSize.width.isFinite &&

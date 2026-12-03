@@ -194,6 +194,21 @@ void main() {
       expect(h2.lastExactTarget! >= h2.positionMs, isTrue);
     });
 
+    test('an exact tail step stops at the shared tail guard', () {
+      // 58.95 s + 1 s lands at 59.95 s on a 60 s file: still inside the media,
+      // so it is an exact step — but past `lastSeekableMs` (59.9 s). The OSD
+      // and the accumulator must report the landing the seek can take.
+      final h2 = _StepHarness(
+        fileUri: evelyn,
+        openedUri: evelyn,
+        durationMs: 60000,
+        positionMs: 58950,
+      );
+      h2.press(1000);
+      expect(h2.exactSteps, 1);
+      expect(h2.lastExactTarget, lastSeekableMs(60000));
+    });
+
     test('presses during the advance dispatch are dropped too', () {
       // The narrow window between `finishedDispatchInFlight = true` and the
       // queue actually changing: `file`/`opened` still describe Evelyn.
@@ -301,8 +316,11 @@ class _StepHarness {
       case StepTailAction.exactStep:
         exactSteps++;
         lastSeekWasOn = fileUri;
-        lastExactTarget = stepSeekTargetMs(
-          reportedMs: baseMs,
+        // The strict landing uses the same `lastSeekableMs` guard as the
+        // normal exact path; `stepSeekTargetMs` is the keyframe OSD target and
+        // can sit past the guard (the two hooks must agree).
+        lastExactTarget = exactStepTargetMs(
+          baseMs: baseMs,
           deltaMs: deltaMs,
           durationMs: durationMs,
         );

@@ -394,6 +394,44 @@ StepTailAction decideStepTail({
 /// the burst — and the [StepIntent] accumulation — alive).
 const Duration kStepBurstWindow = Duration(milliseconds: 400);
 
+/// Sources that belong to the ←/→ step family and keep the step burst (and its
+/// [StepIntent] accumulation) alive across the seek.
+///
+/// `step` is the fast relative keyframe step; `step-exact` is the strict
+/// landing used by the desktop fine/step-size keys (Alt+←/→ and
+/// Alt+Shift+←/→). An absolute seek with any OTHER source resets the burst —
+/// without this second source every press of a held Alt+arrow would clear its
+/// own accumulator and the key would crawl instead of stepping.
+bool isStepSeekSource(String src) => src == 'step' || src == 'step-exact';
+
+/// Whether a step press must drop the [StepIntent] accumulation.
+///
+/// A native relative keyframe step (mpv) accumulates in the engine, and fvp's
+/// keyframe landing deliberately differs from the requested time, so a rewind
+/// re-anchors on the picture. A strict step computes its landing here instead:
+/// dropping the sum on a backward press re-issues the SAME landing while the
+/// previous frame is still decoding, so a held Alt+Left crawls. [StepIntent]
+/// already re-anchors on a direction reversal, so keeping the sum is safe.
+bool shouldDropStepAccumulator({
+  required int deltaMs,
+  required bool exact,
+}) =>
+    deltaMs < 0 && !exact;
+
+/// Landing for one STRICT (exact) relative step: the accumulated target,
+/// clamped into the shared media tail guard.
+///
+/// Unlike [stepSeekTargetMs] (the OSD's nominal landing for a keyframe step),
+/// this IS the landing the engine is asked for: the absolute seek is exact.
+/// Stopping at [lastSeekableMs] keeps a press from landing ON the container
+/// end, which would raise `completed` from a single keypress.
+int exactStepTargetMs({
+  required int baseMs,
+  required int deltaMs,
+  required int durationMs,
+}) =>
+    (baseMs + deltaMs).clamp(0, lastSeekableMs(durationMs));
+
 /// mpv input arguments for ONE native RELATIVE keyframe step seek.
 ///
 /// This is exactly what mpv's own ←/→ key bindings issue: `seek <delta>` is a

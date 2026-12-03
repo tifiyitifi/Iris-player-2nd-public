@@ -37,9 +37,9 @@ void main() {
       await repo.addExplicitItems(
         scenarioId: sys.id,
         items: const [
-          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null),
-          (storageId: 's', path: 'b.mp4', batchId: null, mediaId: null, uiSortKey: null),
-          (storageId: 's', path: 'c.mp4', batchId: null, mediaId: null, uiSortKey: null),
+          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
+          (storageId: 's', path: 'b.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
+          (storageId: 's', path: 'c.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
         ],
       );
 
@@ -60,8 +60,8 @@ void main() {
       await repo.addExplicitItems(
         scenarioId: sys.id,
         items: const [
-          (storageId: 's', path: 'b.mp4', batchId: null, mediaId: null, uiSortKey: null),
-          (storageId: 's', path: 'c.mp4', batchId: null, mediaId: null, uiSortKey: null),
+          (storageId: 's', path: 'b.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
+          (storageId: 's', path: 'c.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
         ],
       );
 
@@ -76,8 +76,8 @@ void main() {
       await repo.addExplicitItems(
         scenarioId: sys.id,
         items: const [
-          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null),
-          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null),
+          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
+          (storageId: 's', path: 'a.mp4', batchId: null, mediaId: null, uiSortKey: null, placement: null),
         ],
       );
 

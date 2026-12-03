@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
+import 'package:iris/hooks/player/seek_tuning.dart'
+    show StepIntent, exactStepTargetMs, kStepBurstWindow;
 import 'package:iris/models/file.dart';
 import 'package:iris/models/player.dart';
 import 'package:iris/models/store/app_state.dart' show PlayerBackend;
@@ -76,6 +78,26 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   DateTime _lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _trailingNotify;
   int _openGen = 0;
+
+  // ── Strict-step burst (shared control view) ──
+  //
+  // `asMediaPlayer()` builds a NEW view per control event, so the accumulator
+  // cannot live on the view: a held Alt+arrow would then re-target the same
+  // millisecond while the engine is still decoding. It lives on the engine and
+  // is reset by an absolute/relative seek, a new media, or the burst timeout.
+  final StepIntent _stepIntent = StepIntent();
+  Timer? _stepBurstTimer;
+  int? _stepTargetMs;
+
+  /// [clearOsd] is false for the burst timeout: the accumulator is stale after
+  /// it, but the OSD target of the press that just ran is still the landing the
+  /// executor is about to show (a slow seek can outlive the 400 ms window).
+  void _resetStepBurst({bool clearOsd = true}) {
+    _stepBurstTimer?.cancel();
+    _stepBurstTimer = null;
+    _stepIntent.reset();
+    if (clearOsd) _stepTargetMs = null;
+  }
 
   bool get hasVideoSurface =>
       backend == PlayerBackend.mediaKit ? _mkVideo != null : _fvp != null;
@@ -163,6 +185,9 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   /// Opens [file] (replicating the foreground open's uri/auth/FTP/local
   /// repair — keep this in sync with the foreground hook's `init`).
   Future<void> open(FileItem next, {required bool autoplay}) async {
+    // A new media is a new coordinate space: a step burst from the previous
+    // file must not chain onto it.
+    _resetStepBurst();
     // An empty uri (deleted/unscanned/mapping residue) must never stall the
     // queue silently: record the failed file and the reason so the host can
     // report it and the next step re-fires on a new file identity. The
@@ -370,6 +395,7 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   /// the previous file loaded — and invalidates any in-flight open, which a
   /// bare pause could never do.
   Future<void> stop() async {
+    _resetStepBurst();
     // A newer generation: an open racing this stop must not publish its file
     // or configure a runtime we just unloaded.
     _openGen++;
@@ -479,19 +505,27 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   /// not exist). Null = free. Internal engine seeks (alignment, tiling,
   /// mapping, replay) bypass the view and are unaffected.
   MediaPlayer asMediaPlayer({int? seekFloorMs, int? seekCeilingMs}) {
-    Future<void> seekCapped(Duration target) async {
-      var ms = target.inMilliseconds;
+    // The seek window is also the strict-step window: the OSD and the burst
+    // accumulator must show the landing the picture can actually reach, not a
+    // target the clamp below silently shortens.
+    int clampToWindow(int ms) {
       final floor = seekFloorMs;
       final ceiling = seekCeilingMs;
       if (ceiling != null && floor != null && floor > ceiling) {
         // Empty playable window (the whole file sits outside the fg window):
         // park at the window edge instead of an out-of-range position.
-        ms = ceiling;
-      } else {
-        if (floor != null && ms < floor) ms = floor;
-        if (ceiling != null && ms > ceiling) ms = ceiling;
+        return ceiling;
       }
-      await seek(Duration(milliseconds: ms));
+      if (floor != null && ms < floor) ms = floor;
+      if (ceiling != null && ms > ceiling) ms = ceiling;
+      return ms;
+    }
+
+    Future<void> seekCapped(Duration target, {bool resetStep = true}) async {
+      // An absolute or keyframe seek leaves the strict-step burst by definition.
+      // The exact-step path passes `resetStep: false` so it keeps its own sum.
+      if (resetStep) _resetStepBurst();
+      await seek(Duration(milliseconds: clampToWindow(target.inMilliseconds)));
     }
 
     return MediaPlayer(
@@ -508,6 +542,35 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
       pause: pause,
       backward: (seconds) => seekCapped(position - Duration(seconds: seconds)),
       forward: (seconds) => seekCapped(position + Duration(seconds: seconds)),
+      // Strict (exact-landing) step: the engine's seek already lands exactly
+      // (_mk.seek / mdk seekTo), but the BURST accumulation must live here, not
+      // on the view (a new view is built per control event). Without it a held
+      // Alt+arrow re-targets the same millisecond while the engine decodes.
+      exactStepRelativeImpl: (deltaMs) {
+        final totalMs = duration.inMilliseconds;
+        if (totalMs <= 0) return Future<void>.value();
+        final active = _stepBurstTimer?.isActive ?? false;
+        final baseMs = _stepIntent.baseFor(
+          reportedMs: position.inMilliseconds,
+          // No position lock on the secondary runtime: the fallback is the
+          // picture's own position (the step target above is not a scrub).
+          lockIntentMs: null,
+          deltaMs: deltaMs,
+          active: active,
+        );
+        final targetMs = clampToWindow(exactStepTargetMs(
+          baseMs: baseMs,
+          deltaMs: deltaMs,
+          durationMs: totalMs,
+        ));
+        _stepIntent.note(targetMs, deltaMs: deltaMs);
+        _stepTargetMs = targetMs;
+        _stepBurstTimer?.cancel();
+        _stepBurstTimer =
+            Timer(kStepBurstWindow, () => _resetStepBurst(clearOsd: false));
+        return seekCapped(Duration(milliseconds: targetMs), resetStep: false);
+      },
+      stepIntentTargetMs: () => _stepTargetMs,
       stepBackward: () => seekCapped(position - const Duration(seconds: 5)),
       stepForward: () => seekCapped(position + const Duration(seconds: 5)),
       seek: seekCapped,
@@ -516,6 +579,7 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
 
   @override
   void dispose() {
+    _resetStepBurst();
     _trailingNotify?.cancel();
     _trailingNotify = null;
     for (final sub in _subs) {

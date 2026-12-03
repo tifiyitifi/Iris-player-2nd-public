@@ -26,3 +26,5 @@ line. Rule ids and decision numbers are never reused.
 | [0019](0019-probe-writeback-and-superseded-opens.md) | A probe write-back reaches the timeline; a refusal supersedes | accepted |
 | [0020](0020-editor-draws-the-file-it-names.md) | The editor draws and measures the media it actually names | accepted |
 | [0021](0021-switch-direction-and-refresh-anchor.md) | A switch keeps its direction, a refresh keeps its track | accepted |
+| [0022](0022-a-step-reports-the-landing-it-can-take.md) | A strict step reports the landing the seek can take | accepted |
+| [0023](0023-a-tail-exact-step-stays-in-the-burst.md) | A tail exact step stays in the burst | accepted |

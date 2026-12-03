@@ -24,7 +24,7 @@ local files, WebDAV, and FTP. Package `iris`, version `1.6.0+6` (`pubspec.yaml`)
 | Concern | Library | Notes |
 |---|---|---|
 | State | `flutter_zustand` | Zustand stores. NOT Riverpod. |
-| DB | `drift` (SQLite) | Tables / DAOs / repositories / migrations. Schema **v54**. |
+| DB | `drift` (SQLite) | Tables / DAOs / repositories / migrations. Schema **v55**. |
 | Models | `freezed` + `json_serializable` | All domain models and DTOs. |
 | Widgets | `flutter_hooks` | `HookWidget` preferred over `StatefulWidget`. |
 | Playback | `media_kit` + `fvp` | Two swappable backends (`AppState.playerBackend`). |
@@ -57,7 +57,7 @@ Other key paths:
 
 - `lib/models/db/` — global Drift layer: `app_database.dart` (schema), `db_module.dart`
   (DAO→repository wiring), `tables/`, `dao/`, `repositories/`, `adapters/`,
-  `migration/` (`v2`–`v54`).
+  `migration/` (`v2`–`v55`).
 - `lib/store/` — global Zustand stores; `persistent_store.dart` is the `PersistentStore<T>`
   base class (`load`/`save` lifecycle).
 - `lib/pages/` — top-level pages (`home/`, `player/`, `bootstrap_gate.dart`).
@@ -117,6 +117,18 @@ dart run msix:pack --store true --output-name IRIS-windows-store
 Localization: add the key to `lib/l10n/app_en.arb` in the same change, consume via
 `getLocalizations(context).key` (`lib/utils/get_localizations.dart`), then run
 `flutter gen-l10n`; mirror `app_zh.arb` before release.
+
+Disk hygiene: local builds leave CI-shaped artifacts behind (`IRIS/` staging, root release
+packages, `build/` caches). Report first, then delete with `-Apply`:
+```bash
+pwsh -NoProfile -File scripts/clean-dev-space.ps1                        # report, standard level
+pwsh -NoProfile -File scripts/clean-dev-space.ps1 -Level safe -Apply     # throwaway files only
+pwsh -NoProfile -File scripts/clean-dev-space.ps1 -Apply                 # build caches, keeps build/app/outputs
+pwsh -NoProfile -File scripts/clean-dev-space.ps1 -Level deep -Apply -IncludeGlobalCaches
+```
+It never deletes a git-tracked file, the signing material (`android/key.properties`,
+`android/app/keystore.jks`), or anything outside the checkout. `-Keep`/`-KeepLast` decide
+which release families survive; `-OlderThanDays` shields a package built minutes ago.
 
 ## Conventions
 
@@ -206,6 +218,10 @@ credential URLs out of commits, commit messages and pushes.
   The stand-in roots the checker accepts are in `scripts/check-local-paths.ps1`; a real
   name below one of them is not detectable there, so add it to
   `.local_privacy/deny-list.txt`.
+- A downloaded file is personal even when its name is not a local path: the gate
+  rejects a `via <tool>` stem and a catalog label code (`ABC-123`) in every file,
+  tests included. Use `a.mp4` / `sample-a.mp4` in fixtures; a real title belongs
+  in the gitignored `.local_privacy/` notes and the deny list.
 - A real path or title that genuinely explains a bug belongs in the gitignored
   `.local_privacy/` notes, never in a tracked file, test, comment, changelog, commit
   message or issue.
@@ -235,8 +251,11 @@ credential URLs out of commits, commit messages and pushes.
 - **Split vs universal APK:** `flutter build apk --split-per-abi` rewrites versionCode to
   `ABI×1000 + base` (arm64 = base+2000), while `flutter run` keeps the plain base. Installing
   a split APK then running via Android Studio is a versionCode DOWNGRADE → forced uninstall +
-  data loss. Manual installs must use the universal APK. Run
-  `scripts/check-apk-install.ps1` (or `.sh`) before any manual `adb install`.
+  data loss. Manual installs must use the universal APK (or keep the SAME split form already
+  installed). Run `scripts/check-apk-install.ps1` (or `.sh`) before any manual `adb install`.
+  For a scripted same-form install, `scripts/build_install.ps1` detects the connected device ABI,
+  builds only that split, runs the guard, installs, and reads back the versionCode; `-SkipBuild`
+  reuses a fresh APK and `-DryRun` only prints the plan.
 - **Git deps pinned:** `drives_windows` is pinned to a commit because newer main requires
   `win32 ^6`, conflicting with `package_info_plus` (`win32 ^5`); bump both together.
   `media_stream` tracks `main`.
@@ -291,6 +310,24 @@ repository's `main`; the development branch is never rewritten.
 
 Desensitized on purpose: repository URLs and token/secret names are placeholders here because
 this file is mirrored to the public repository.
+
+### Local release publisher
+
+`scripts/release-publish.ps1` is the tracked, repository-agnostic release engine: preflight,
+release-notes check, feature rule registers, one `chore(release)` commit, the release gate,
+the development push, a squash commit on the public tip and the public push, with an optional
+CI watch and a JSON report. It contains no project names, branch names, local paths or
+credentials; every repository-specific value comes from parameters or a JSON profile.
+
+- Copy `scripts/release-profile.example.json` to a local, gitignored path and pass it with
+  `-Config` (or set `RELEASE_PUBLISH_CONFIG`). Never commit the filled-in profile.
+- `-SelfTest` runs the pure-function checks without touching git.
+- `-DryRun` prints the resolved settings and the pending release changes.
+- `-Bump patch|minor|major` derives the version from `versionFile`; `-Version` sets it
+  explicitly. They are mutually exclusive.
+- `-SkipGate`, `-SkipBuild`, `-NoPush`, `-NoFetch`, `-Watch` and `-ReportPath` control the
+  remaining steps.
+- The script only ever fast-forwards the public branch and never forces a push.
 
 ## AI Session Conventions
 

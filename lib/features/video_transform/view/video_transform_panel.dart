@@ -4,7 +4,9 @@ import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 import 'package:iris/l10n/app_localizations.dart';
+import 'package:iris/store/use_app_store.dart';
 import 'package:iris/utils/get_localizations.dart';
+import 'package:iris/utils/platform.dart' show isMobilePlatform;
 
 /// The player's "picture adjustment" panel (More -> 画面调整).
 ///
@@ -18,6 +20,9 @@ class VideoTransformPanel extends HookWidget {
     final AppLocalizations t = getLocalizations(context);
     final store = useVideoTransformStore();
     final state = store.select(context, (s) => s);
+    // Global preference, deliberately NOT part of the session state below.
+    final bool followGravity = useAppStore()
+        .select(context, (s) => s.followGravityOrientation);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
@@ -29,6 +34,26 @@ class VideoTransformPanel extends HookWidget {
             style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
+        // Offered here because this is where a viewer looks when the picture is
+        // sideways. It writes the persisted app setting, so "Reset all" and the
+        // per-item resets must never touch it (see D:0009).
+        if (isMobilePlatform)
+          _switchRow(
+            label: t.follow_gravity_orientation,
+            value: followGravity,
+            onChanged: useAppStore().updateFollowGravityOrientation,
+            resetIcon: null,
+          ),
+        if (isMobilePlatform)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Text(
+              t.follow_gravity_orientation_desc,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
           child: Text(
@@ -143,7 +168,7 @@ class VideoTransformPanel extends HookWidget {
     required String label,
     required bool value,
     required ValueChanged<bool> onChanged,
-    required Widget resetIcon,
+    required Widget? resetIcon,
   }) {
     return ListTile(
       dense: true,
@@ -156,7 +181,7 @@ class VideoTransformPanel extends HookWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Switch.adaptive(value: value, onChanged: onChanged),
-          resetIcon,
+          if (resetIcon != null) resetIcon,
         ],
       ),
     );

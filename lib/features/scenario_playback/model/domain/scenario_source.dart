@@ -1,4 +1,5 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 
 part 'scenario_source.freezed.dart';
@@ -26,6 +27,10 @@ abstract class ScenarioSource with _$ScenarioSource {
 
     /// Insertion timeline within the scenario (A4): max+1, never reused.
     @Default(0) int sortOrder,
+
+    /// Head/tail pinning used only by the custom order mode; null = the
+    /// ordinary middle block.
+    ScenarioPlacement? placement,
     DateTime? createdAt,
   }) = _ScenarioSource;
 

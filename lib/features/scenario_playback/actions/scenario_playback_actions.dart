@@ -13,6 +13,8 @@ import 'package:iris/features/scenario_playback/actions/scenario_playback_error.
 import 'package:iris/features/scenario_playback/actions/scenario_resolved_actions.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_sort_spec.dart';
+import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/models/file.dart';
@@ -131,10 +133,18 @@ class ScenarioPlaybackActions {
   static Future<void> appendToDefaultScenario(
     List<FileItem> files, {
     List<ScenarioSourceSpec> directories = const [],
+    ScenarioPlacement? placement,
+    bool defaultToTailInCustom = false,
+    QueueReveal reveal = QueueReveal.none,
+    bool updatePlacement = false,
   }) =>
       ScenarioAppendActions.appendToDefaultScenario(
         files,
         directories: directories,
+        placement: placement,
+        defaultToTailInCustom: defaultToTailInCustom,
+        reveal: reveal,
+        updatePlacement: updatePlacement,
       );
 
   /// Appends files (+ optional source directories, F-009) to the
@@ -144,11 +154,19 @@ class ScenarioPlaybackActions {
     BuildContext context,
     List<FileItem> files, {
     List<ScenarioSourceSpec> directories = const [],
+    ScenarioPlacement? placement,
+    bool defaultToTailInCustom = true,
+    QueueReveal reveal = QueueReveal.none,
+    bool updatePlacement = false,
   }) =>
       ScenarioAppendActions.appendToDefaultScenarioWithFeedback(
         context,
         files,
         directories: directories,
+        placement: placement,
+        defaultToTailInCustom: defaultToTailInCustom,
+        reveal: reveal,
+        updatePlacement: updatePlacement,
       );
 
   /// Plays a resolved effective item through the SystemPlaying workspace.

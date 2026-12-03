@@ -93,6 +93,22 @@ final Map<KeyCombo, PotPlayerAction> kPotPlayerKeyMap =
       PotPlayerAction.hugeSeekBackward,
   KeyCombo(LogicalKeyboardKey.arrowRight, ctrl: true, alt: true):
       PotPlayerAction.hugeSeekForward,
+
+  // ── Strict (exact-landing) steps ──
+  // LosslessCut patch parity: Alt+left/right is a FIXED one-second fine step;
+  // Alt+Shift+left/right uses the user's configured ←/→ step. Neither is in
+  // PotPlayer's default table, so both slots were free. Ctrl+Alt stays on the
+  // huge tier above. Exact landing means a precise decode per press (see
+  // seek_tuning.dart) — the deliberate trade for frame-accurate trimming.
+  KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true):
+      PotPlayerAction.fineSeekBackward,
+  KeyCombo(LogicalKeyboardKey.arrowRight, alt: true):
+      PotPlayerAction.fineSeekForward,
+  KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true, shift: true):
+      PotPlayerAction.strictSeekBackward,
+  KeyCombo(LogicalKeyboardKey.arrowRight, alt: true, shift: true):
+      PotPlayerAction.strictSeekForward,
+
   KeyCombo(LogicalKeyboardKey.backspace): PotPlayerAction.restart,
   KeyCombo(LogicalKeyboardKey.keyG): PotPlayerAction.jumpToTime,
 
@@ -205,6 +221,12 @@ const Set<PotPlayerAction> kRepeatablePotPlayerActions = <PotPlayerAction>{
   PotPlayerAction.largeSeekForward,
   PotPlayerAction.hugeSeekBackward,
   PotPlayerAction.hugeSeekForward,
+  // Strict steps repeat like the keyframe tiers: the accumulator keeps each
+  // press one exact step further even while the picture is still decoding.
+  PotPlayerAction.fineSeekBackward,
+  PotPlayerAction.fineSeekForward,
+  PotPlayerAction.strictSeekBackward,
+  PotPlayerAction.strictSeekForward,
   // Base-step adjust repeats while held (live OSD updates, commit on release).
   PotPlayerAction.seekStepIncrease,
   PotPlayerAction.seekStepDecrease,

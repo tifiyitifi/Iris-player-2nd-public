@@ -1808,10 +1808,11 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
     String src = 'player',
     SeekIntent intent = SeekIntent.stopAtTail,
   ]) async {
-    // A step press (`src == 'step'`) keeps the step bubble alive; any absolute
-    // jump re-anchors playback and must drop the step bookkeeping so it cannot
-    // leak into the NEXT press. [resetStepBurst] clears the OSD target.
-    if (src != 'step') resetStepBurst();
+    // A step press keeps the step bubble alive; any absolute jump re-anchors
+    // playback and must drop the step bookkeeping so it cannot leak into the
+    // NEXT press. `step-exact` is still a step — the desktop strict keys issue
+    // absolute seeks but must keep accumulating across a held key.
+    if (!isStepSeekSource(src)) resetStepBurst();
     // Virtual Merge session: dragging the scrubber produces virtual
     // positions; decompose onto the physical segment before seeking (spec
     // §9.3). Cross-segment targets open WITH the intra-segment offset
@@ -1986,14 +1987,24 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
   /// so a segment-local step does not land on the wrong segment; a target that
   /// crosses into another segment goes through [seek], which opens it WITH the
   /// intra-segment offset.
-  Future<void> seekRelative(int deltaMs) async {
-    // A REWIND leaves the tail by definition, so it drops the burst (including
-    // the tail-finish latch) BEFORE the gate — the gate is what drops presses
-    // while a latch is armed, so a rewind arriving after the gate could never
-    // release it. Without this, a finish whose advance did nothing (single-entry
-    // queue, scenario tail) left the item un-steppable in BOTH directions and
-    // only an absolute scrub could get out.
-    if (deltaMs < 0) resetStepBurst();
+  /// Relative step (← / →, double-tap). With [exact] the SAME bookkeeping is
+  /// kept but the landing is the requested time, not a keyframe: the absolute
+  /// seek path (`step-exact`) uses mpv's `hr-seek`, the one the scrub bar uses.
+  /// Desktop Alt+←/→ (1s) and Alt+Shift+←/→ (base step) call this with `exact`.
+  Future<void> seekRelative(int deltaMs, {bool exact = false}) async {
+    // A REWIND leaves the tail by definition, so it releases the tail-finish
+    // latch BEFORE the gate — the gate is what drops presses while a latch is
+    // armed, so a rewind arriving after the gate could never release it.
+    // Without this, a finish whose advance did nothing (single-entry queue,
+    // scenario tail) left the item un-steppable in BOTH directions and only an
+    // absolute scrub could get out. A keyframe rewind also drops the step sum
+    // (the engine accumulates its own); a strict step keeps it because every
+    // exact landing is computed here (see [shouldDropStepAccumulator]).
+    if (shouldDropStepAccumulator(deltaMs: deltaMs, exact: exact)) {
+      resetStepBurst();
+    } else if (deltaMs < 0) {
+      tailFinish.value.clear();
+    }
     // A latch left by a tail finish is released as soon as the picture sits
     // outside the tail again (repeat-one restart, scrub/jump back, VM segment
     // loop) — otherwise the same item could never be finished a second time.
@@ -2101,6 +2112,25 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
         stepIntent.value.reset();
         return;
       }
+      if (exact) {
+        // Strict landing: `seek` resolves the virtual target onto the segment
+        // and issues an absolute-exact seek. Keep the accumulator on the
+        // segment-local axis the next press reads; a cross-segment jump changes
+        // that axis, so its old sum must be dropped (same rule as the keyframe
+        // path below).
+        if (target.segIdx == vm.state.segmentIndex) {
+          noteStepIntent(target.localMs, deltaMs: deltaMs);
+        } else {
+          stepBurstTimer.value?.cancel();
+          stepBurstTimer.value = null;
+          stepIntent.value.reset();
+        }
+        stepOsdTargetMs.value = target.virtualMs;
+        diagLog.d('[step-exact] vm target=${target.virtualMs}V '
+            'delta=${deltaMs}ms');
+        await seek(Duration(milliseconds: target.virtualMs), 'step-exact');
+        return;
+      }
       // A jump really is being issued now, so arm the sanitizer: an early return
       // above must not leave `userSeekPending` stuck true for the next sample.
       userSeekPending.value = true;
@@ -2173,15 +2203,31 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
       playing: playing,
     );
     if (tail != StepTailAction.step) {
+      // The tail exact step is a STRICT landing: use the same
+      // `lastSeekableMs` guard as the normal exact path so the OSD, the burst
+      // accumulator and the landed picture agree (fvp already does this).
+      final int target = exactStepTargetMs(
+          baseMs: baseMs, deltaMs: deltaMs, durationMs: totalMs);
       if (tail == StepTailAction.exactStep) {
-        noteStepIntent((baseMs + deltaMs).clamp(0, totalMs), deltaMs: deltaMs);
+        noteStepIntent(target, deltaMs: deltaMs);
       }
       await applyTailStep(
         tail,
         Duration(milliseconds: totalMs),
-        stepSeekTargetMs(
-            reportedMs: baseMs, deltaMs: deltaMs, durationMs: totalMs),
+        target,
       );
+      return;
+    }
+    if (exact) {
+      // The requested millisecond IS the landing. `seek` arms the position
+      // lock and persists the target (an exact landing is authoritative), and
+      // keeps the burst alive through the `step-exact` source.
+      final int target = exactStepTargetMs(
+          baseMs: baseMs, deltaMs: deltaMs, durationMs: totalMs);
+      noteStepIntent(target, deltaMs: deltaMs);
+      stepOsdTargetMs.value = target;
+      diagLog.d('[step-exact] target=${target}ms delta=${deltaMs}ms');
+      await seek(Duration(milliseconds: target), 'step-exact');
       return;
     }
     // A real step is being issued: reset the sanitizer so a keyframe landing
@@ -2210,6 +2256,11 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
     persistUserSeekBurst(Duration(milliseconds: reportedMs));
     if (sent != 0) await issueStepSeek(sent);
   }
+
+  /// Desktop strict step: same burst bookkeeping as [seekRelative], but the
+  /// landing is the requested time rather than a keyframe.
+  Future<void> exactStepRelative(int deltaMs) =>
+      seekRelative(deltaMs, exact: true);
 
   Future<void> backward(int seconds) async =>
       seekRelative(-seconds * 1000);
@@ -2375,6 +2426,7 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
       pause: pause,
       backward: backward,
       forward: forward,
+      exactStepRelativeImpl: exactStepRelative,
       stepBackward: stepBackward,
       stepForward: stepForward,
       seek: seek,
@@ -2406,6 +2458,7 @@ MediaKitPlayer useMediaKitPlayer(BuildContext context) {
       pause,
       backward,
       forward,
+      exactStepRelative,
       stepBackward,
       stepForward,
       seek,

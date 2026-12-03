@@ -170,7 +170,7 @@ void main() {
       ]);
       final first = await prepareFakeCutEdl(
         plan: plan,
-        sourcePath: r'E:\media\与室友.mp4',
+        sourcePath: r'E:\media\示例.mp4',
         signature: 'sig-1',
         tempRoot: root,
       );
@@ -181,11 +181,11 @@ void main() {
       expect(text, contains('!no_chapters'));
       expect(text, contains('start=1.000,length=2.000'));
       expect(text, contains('start=10.000,length=2.000'));
-      expect(text, contains('E:/media/与室友.mp4'));
+      expect(text, contains('E:/media/示例.mp4'));
 
       final second = await prepareFakeCutEdl(
         plan: plan,
-        sourcePath: r'E:\media\与室友.mp4',
+        sourcePath: r'E:\media\示例.mp4',
         signature: 'sig-1',
         tempRoot: root,
       );
@@ -193,7 +193,7 @@ void main() {
 
       final changed = await prepareFakeCutEdl(
         plan: planOf(<List<int>>[<int>[1000, 4000]]),
-        sourcePath: r'E:\media\与室友.mp4',
+        sourcePath: r'E:\media\示例.mp4',
         signature: 'sig-1',
         tempRoot: root,
       );

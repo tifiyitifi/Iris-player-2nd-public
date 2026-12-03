@@ -77,6 +77,7 @@ abstract final class PlatformKeyPolicy {
     'circleLandscapePercent',
     'circleSliderScale',
     'preferredOrientation',
+    'followGravityOrientation',
     'reuseLastOrientation',
     'gestureMode',
     'landscapeGestureProfile',

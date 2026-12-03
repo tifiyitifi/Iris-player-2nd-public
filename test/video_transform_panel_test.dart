@@ -1,12 +1,20 @@
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 import 'package:iris/features/video_transform/view/video_transform_panel.dart';
 import 'package:iris/l10n/app_localizations.dart';
+import 'package:iris/models/db/app_database.dart';
+import 'package:iris/models/db/db_module.dart';
+import 'package:iris/store/use_app_store.dart';
+import 'package:iris/utils/platform.dart';
 // Test-only StoreLocator host (see pubspec dev_dependencies comment).
 import 'package:zustand/zustand.dart';
 import 'package:provider/provider.dart';
+
+import 'helpers/sqlite3_loader.dart';
 
 /// StoreScope-equivalent that does NOT dispose the global StoreLocator on
 /// unmount (mirrors frame_tools_float_panel_test.providerScope).
@@ -23,7 +31,22 @@ Widget providerScope(Widget child) {
 }
 
 void main() {
+  ensureSqlite3Loaded();
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // The gravity row reads/writes the persisted AppStore; keep the write tail
+  // off the real platform and give it a throwaway database.
+  const secureStorageChannel =
+      MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(secureStorageChannel, (call) async => null);
+
+  late AppDatabase db;
+  setUpAll(() async {
+    db = AppDatabase(NativeDatabase.memory());
+    await DbModule.init(db);
+  });
+  tearDownAll(() => db.close());
 
   Future<void> pumpPanel(
     WidgetTester tester, {
@@ -71,7 +94,10 @@ void main() {
     await pumpPanel(tester);
     expect(useVideoTransformStore().state.flipHorizontal, isFalse);
 
-    await tester.tap(find.byType(Switch).first);
+    await tester.tap(find.descendant(
+      of: find.widgetWithText(ListTile, 'Mirror horizontally'),
+      matching: find.byType(Switch),
+    ));
     await tester.pump();
 
     expect(useVideoTransformStore().state.flipHorizontal, isTrue);
@@ -149,5 +175,59 @@ void main() {
     expect(state.flipHorizontal, isTrue);
     expect(state.rotation, VideoRotation.cw90);
     expect(state.contrast, -0.2);
+  });
+
+  group('gravity switch', () {
+    tearDown(() => debugIsMobilePlatformOverride = null);
+
+    testWidgets('the gravity switch appears only on mobile', (tester) async {
+      debugIsMobilePlatformOverride = true;
+      await pumpPanel(tester);
+      expect(find.text('Follow gravity'), findsOneWidget);
+
+      debugIsMobilePlatformOverride = false;
+      await pumpPanel(tester);
+      expect(find.text('Follow gravity'), findsNothing);
+    });
+
+    testWidgets('the gravity switch writes the app setting', (tester) async {
+      final app = useAppStore();
+      // Seed through `set` (no persistence): the widget test only needs the
+      // in-memory flag; the write tail is covered by the store unit test.
+      app.set(app.state.copyWith(followGravityOrientation: false));
+
+      debugIsMobilePlatformOverride = true;
+      await pumpPanel(tester);
+
+      await tester.tap(find.descendant(
+        of: find.widgetWithText(ListTile, 'Follow gravity'),
+        matching: find.byType(Switch),
+      ));
+      await tester.pump();
+
+      expect(app.state.followGravityOrientation, isTrue);
+    });
+
+    testWidgets('reset all leaves the gravity switch alone', (tester) async {
+      final app = useAppStore();
+      app.set(app.state.copyWith(followGravityOrientation: false));
+
+      debugIsMobilePlatformOverride = true;
+      await pumpPanel(tester,
+          configure: (store) => store.setFlipHorizontal(true));
+
+      // With the extra gravity rows, the footer is past the viewport cache;
+      // scroll it into the tree before tapping.
+      await tester.scrollUntilVisible(
+        find.widgetWithText(TextButton, 'Reset all'),
+        200,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Reset all'));
+      await tester.pump();
+
+      expect(useVideoTransformStore().state.isNeutral, isTrue);
+      expect(app.state.followGravityOrientation, isFalse);
+    });
   });
 }

@@ -73,14 +73,14 @@ void main() {
 
     test('case-only differences tie (the path tail decides)', () {
       expect(naturalCompare('A.mkv', 'a.mkv'), 0);
-      expect(naturalCompare('进击的巨人.MKV', '进击的巨人.mkv'), 0);
+      expect(naturalCompare('示例剧集.MKV', '示例剧集.mkv'), 0);
     });
 
     test('CJK names keep their digit awareness', () {
       expectOrder([
-        '进击的巨人 第2集.mkv',
-        '进击的巨人 第10集.mkv',
-        '进击的巨人 第100集.mkv',
+        '示例剧集 第2集.mkv',
+        '示例剧集 第10集.mkv',
+        '示例剧集 第100集.mkv',
       ]);
     });
 

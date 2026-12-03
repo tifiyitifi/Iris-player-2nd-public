@@ -275,8 +275,7 @@ void main() {
           loaded.rows.map((r) => r.anchorRank).toSet());
     });
 
-    test('a provider with a different ORDER is refused by the gate, not '
-        'silently reordered', () async {
+    test('a provider with a different ORDER is refused by the gate, not silently reordered', () async {
       await seedMedia(20);
       final id = await scenarioWithSource();
       // Same SET, reversed order within each fetch window. The slice bitmap
@@ -289,10 +288,13 @@ void main() {
       });
       final buildId = await resolver.buildQueueIndex(id);
 
+      expect(buildId, 0, reason: 'a refused build publishes no generation');
       expect(await sharedDao.read(buildId), isNull,
           reason: 'the ORDER invariant must refuse a reordered provider');
-      expect(await indexDao.visibleBaseCount(id, buildId), isNotNull,
-          reason: 'the build meta row is still written (the reads degrade)');
+      expect(await indexDao.currentBuildId(id), 0,
+          reason: 'a meta row with no blob would make every read log "absent" '
+              'and walk; a refusal is a plain "no index"');
+      expect(await sharedDao.count(), 0);
     });
 
     test('a gate refusal reports WHY in the log (no silent degradation)',
@@ -455,15 +457,19 @@ void main() {
       expect(await orderDao.read(key, mediaRev: mediaRev + 1), isNull);
     });
 
-    test('without the shared tables wired only the build meta row is persisted',
-        () async {
+    test('without the shared tables wired no generation is published', () async {
       await seedMedia(5);
       final resolver = buildResolver(wireShared: false);
       final id = await scenarioWithSource();
       final buildId = await resolver.buildQueueIndex(id);
+      // A generation is its blob AND the meta row reads resolve: with no shared
+      // tables there is nothing a reader could serve, so publishing the meta row
+      // alone would leave `currentBuildId` pointing at no blob forever.
+      expect(buildId, 0);
+      expect(await indexDao.currentBuildId(id), 0);
       expect(await sharedDao.read(buildId), isNull);
       expect(await orderDao.count(), 0);
-      expect(await indexDao.visibleBaseCount(id, buildId), isNotNull);
+      expect(await sharedDao.count(), 0);
     });
 
     test('rebuilding evicts the previous shared index, never stacking one',

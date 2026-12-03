@@ -30,15 +30,26 @@ void main() {
 
   tearDownAll(() => db.close());
 
+  // The shared index addresses a row by its media NODE id (an int), so a
+  // string-shaped fixture id would make every row a placeholder and the build
+  // would have nothing to represent.
+  var nextNodeId = 1;
+  final nodeIds = <String, int>{};
+  int nodeIdOf(String key) => nodeIds.putIfAbsent(key, () => nextNodeId++);
+
   Future<void> seedFile(String folder, String name) async {
     try {
       await DbModule.mediaNodesDao.insertNode(MediaNode.file(
-        id: 'f:st1:$folder/$name',
+        id: '${nodeIdOf('$folder/$name')}',
         storageId: 'st1',
         path: [folder, name],
         name: name,
         mediaType: MediaType.video,
       ));
+      // A real scan bumps the scoped media revision. Without it the cached shared
+      // ORDER (and the generation keyed on it) keeps the pre-insert node set,
+      // and the new node is refused as "absent from the shared order".
+      await DbModule.appMetaDao.increment('media_rev:scope:st1');
     } catch (_) {}
   }
 
@@ -253,3 +264,4 @@ void main() {
     expect(page.items, isNotEmpty);
   });
 }
+

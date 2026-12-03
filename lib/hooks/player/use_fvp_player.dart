@@ -1338,9 +1338,10 @@ FvpPlayer useFvpPlayer(BuildContext context) {
   ]) async {
     // An absolute jump re-anchors the NEXT relative step on the fresh
     // position; a cross-segment step re-anchors below (its local axis
-    // changes). Only 'step' keeps the accumulation alive (media_kit parity —
-    // its seek calls the same `resetStepBurst`).
-    if (src != 'step') resetStepBurst();
+    // changes). Both step sources keep the accumulation alive (media_kit
+    // parity): `step` is the keyframe jump, `step-exact` the desktop strict
+    // jump, which is absolute but must chain onto the same burst.
+    if (!isStepSeekSource(src)) resetStepBurst();
     // Step seeks land on a KEYFRAME (mpv-native parity, see
     // [fvpStepUsesKeyframeSeek]) unless the target is in the media tail, where a
     // key-frame landing can only be wrong (see [stepNeedsExactSeek]);
@@ -1546,7 +1547,11 @@ FvpPlayer useFvpPlayer(BuildContext context) {
         stepOsdTargetMs.value = stepTargetMs;
         diagLog.d(
             '[step-exact] target=${stepTargetMs}ms end=${end.inMilliseconds}ms');
-        await seek(Duration(milliseconds: stepTargetMs), 'step');
+        // 'step-exact' is an EXACT landing, so it must persist the target and
+        // arm the position lock; the keyframe 'step' source persists the
+        // OBSERVED (pre-seek) sample, which would resume one step behind after
+        // a kill mid-burst. It still belongs to the step burst (no reset).
+        await seek(Duration(milliseconds: stepTargetMs), 'step-exact');
         return;
       case StepTailAction.finishItem:
         stepOsdTargetMs.value = end.inMilliseconds;
@@ -1564,11 +1569,21 @@ FvpPlayer useFvpPlayer(BuildContext context) {
 
   /// Relative skip on the VIRTUAL timeline (ms precision, clamped).
   /// See the media_kit hook for the coordinate rationale.
-  Future<void> seekRelative(int deltaMs) async {
-    // A REWIND leaves the tail by definition, so it drops the burst (including
-    // the tail-finish latch) BEFORE the gate — see the media_kit hook: a latch
-    // that the gate alone can release makes a no-op finish un-steppable.
-    if (deltaMs < 0) resetStepBurst();
+  /// Relative step (← / →, double-tap). With [exact] the SAME bookkeeping is
+  /// kept but the landing is the requested time, not a keyframe: `seek` picks
+  /// the exact `seekTo` path for the `step-exact` source. Desktop Alt+←/→
+  /// (1s) and Alt+Shift+←/→ (base step) call this with [exact].
+  Future<void> seekRelative(int deltaMs, {bool exact = false}) async {
+    // A REWIND leaves the tail by definition, so it releases the tail-finish
+    // latch BEFORE the gate — see the media_kit hook: a latch that the gate
+    // alone can release makes a no-op finish un-steppable. A keyframe rewind
+    // also drops the step sum; a strict step keeps it because its landing is
+    // computed here (see [shouldDropStepAccumulator]).
+    if (shouldDropStepAccumulator(deltaMs: deltaMs, exact: exact)) {
+      resetStepBurst();
+    } else if (deltaMs < 0) {
+      tailFinish.value.clear();
+    }
     // Release a tail-finish latch once the picture is back outside the tail
     // (repeat-one restart, scrub/jump back, VM segment loop).
     releaseTailFinishIfSpent();
@@ -1633,6 +1648,13 @@ FvpPlayer useFvpPlayer(BuildContext context) {
           playing: isPlaying,
         );
         if (vmTail != StepTailAction.step) {
+          if (vmTail == StepTailAction.exactStep) {
+            // Keep the burst on the SEGMENT-LOCAL axis the next press reads,
+            // exactly like the normal exact path (media_kit already does this
+            // in its tail branch).
+            noteStepIntent((baseMs + deltaMs).clamp(0, vmSegDur),
+                deltaMs: deltaMs);
+          }
           await applyTailStep(
             vmTail,
             Duration(milliseconds: item.totalDurationMs),
@@ -1668,6 +1690,23 @@ FvpPlayer useFvpPlayer(BuildContext context) {
         stepIntent.value.reset();
         return;
       }
+      if (exact) {
+        // Strict landing: `seek` resolves the virtual target onto the segment
+        // and takes the exact `seekTo` path. Accumulate on the segment-local
+        // axis, except across a segment jump where that axis changes.
+        if (target.segIdx == vm.state.segmentIndex) {
+          noteStepIntent(target.localMs, deltaMs: deltaMs);
+        } else {
+          stepBurstTimer.value?.cancel();
+          stepBurstTimer.value = null;
+          stepIntent.value.reset();
+        }
+        stepOsdTargetMs.value = target.virtualMs;
+        diagLog.d('[step-exact] vm target=${target.virtualMs}V '
+            'delta=${deltaMs}ms');
+        await seek(Duration(milliseconds: target.virtualMs), 'step-exact');
+        return;
+      }
       await seek(Duration(milliseconds: target.virtualMs), 'step');
       return;
     }
@@ -1690,10 +1729,17 @@ FvpPlayer useFvpPlayer(BuildContext context) {
     );
     if (tail != StepTailAction.step) {
       final int lastMs = lastSeekableMs(totalMs);
+      final int target = (baseMs + deltaMs).clamp(0, lastMs);
+      if (tail == StepTailAction.exactStep) {
+        // The tail exact step is a STRICT landing: record it in the burst so
+        // the OSD, the accumulator and the landed picture agree (media_kit
+        // already does this; fvp used to leave the accumulator stale here).
+        noteStepIntent(target, deltaMs: deltaMs);
+      }
       await applyTailStep(
         tail,
         Duration(milliseconds: totalMs),
-        (baseMs + deltaMs).clamp(0, lastMs),
+        target,
       );
       return;
     }
@@ -1705,6 +1751,18 @@ FvpPlayer useFvpPlayer(BuildContext context) {
     // and letting `seek()` take the EXACT path inside the tail window (see
     // [stepNeedsExactSeek]) keeps the landing forward and honest.
     final int lastMs = lastSeekableMs(totalMs);
+    if (exact) {
+      // Every press is exact, so the target IS the landing. `seek` arms the
+      // position lock and persists the target instead of the observed sample
+      // (an exact landing is authoritative).
+      final int target = exactStepTargetMs(
+          baseMs: baseMs, deltaMs: deltaMs, durationMs: totalMs);
+      noteStepIntent(target, deltaMs: deltaMs);
+      stepOsdTargetMs.value = target;
+      diagLog.d('[step-exact] target=${target}ms delta=${deltaMs}ms');
+      await seek(Duration(milliseconds: target), 'step-exact');
+      return;
+    }
     final target = (baseMs + deltaMs).clamp(0, lastMs);
     // Direction-aware accumulation: `seek()` records the absolute landing with
     // `deltaMs: null` (direction preserved), so the press direction is handed
@@ -1712,6 +1770,11 @@ FvpPlayer useFvpPlayer(BuildContext context) {
     noteStepIntent(target, deltaMs: deltaMs);
     await seek(Duration(milliseconds: target), 'step');
   }
+
+  /// Desktop strict step: same burst bookkeeping as [seekRelative], but the
+  /// landing is the requested time rather than a keyframe.
+  Future<void> exactStepRelative(int deltaMs) =>
+      seekRelative(deltaMs, exact: true);
 
   Future<void> backward(int seconds) async => seekRelative(-seconds * 1000);
 
@@ -1933,6 +1996,7 @@ FvpPlayer useFvpPlayer(BuildContext context) {
       pause: pause,
       backward: backward,
       forward: forward,
+      exactStepRelativeImpl: exactStepRelative,
       stepBackward: stepBackward,
       stepForward: stepForward,
       seek: seek,
@@ -1961,6 +2025,7 @@ FvpPlayer useFvpPlayer(BuildContext context) {
       seek,
       backward,
       forward,
+      exactStepRelative,
       stepBackward,
       stepForward,
       saveProgress,

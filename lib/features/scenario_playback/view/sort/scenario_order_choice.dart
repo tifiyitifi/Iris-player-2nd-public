@@ -3,11 +3,12 @@ import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.d
 
 /// One row of a scenario order menu (the popup's value type).
 ///
-/// The order doubles as the render order: `shuffled`, `original`, then the four
-/// concrete sort fields, matching every order menu in the feature.
+/// The order doubles as the render order: `shuffled`, `original`, `custom`, then
+/// the four concrete sort fields, matching every order menu in the feature.
 enum ScenarioOrderChoice {
   shuffled,
   original,
+  custom,
   name,
   modifiedAt,
   durationMs,
@@ -21,6 +22,9 @@ extension ScenarioOrderChoiceField on ScenarioOrderChoice {
   /// [ScenarioOrderChoice.original] is an ACTION that restores the captured
   /// queue-generation rule (`Scenario.originalSortField`) — the rule is always
   /// just another (field, direction) pair, so it has no field of its own.
+  ///
+  /// `custom` carries none either: it pins explicitly appended batches to the
+  /// head/tail and keeps the current field as the base order.
   ScenarioSortField? get sortField {
     switch (this) {
       case ScenarioOrderChoice.name:
@@ -33,6 +37,7 @@ extension ScenarioOrderChoiceField on ScenarioOrderChoice {
         return ScenarioSortField.sizeInBytes;
       case ScenarioOrderChoice.shuffled:
       case ScenarioOrderChoice.original:
+      case ScenarioOrderChoice.custom:
         return null;
     }
   }
@@ -40,8 +45,8 @@ extension ScenarioOrderChoiceField on ScenarioOrderChoice {
 
 /// The ONE order-menu row to mark as active.
 ///
-/// Shuffled wins when the scenario is shuffled; otherwise the CONCRETE sort
-/// field wins, always.
+/// Shuffled wins when the scenario is shuffled, then custom wins when the
+/// scenario is in the head/tail mode; otherwise the CONCRETE sort field wins.
 ///
 /// [ScenarioOrderChoice.original] is deliberately never returned: the captured
 /// generation rule is not a separate state, it is a (field, direction) pair. It
@@ -55,6 +60,7 @@ ScenarioOrderChoice resolveScenarioOrderChoice({
   required ScenarioSortField sortField,
 }) {
   if (order == PlaybackOrder.shuffled) return ScenarioOrderChoice.shuffled;
+  if (order == PlaybackOrder.custom) return ScenarioOrderChoice.custom;
   switch (sortField) {
     case ScenarioSortField.name:
       return ScenarioOrderChoice.name;

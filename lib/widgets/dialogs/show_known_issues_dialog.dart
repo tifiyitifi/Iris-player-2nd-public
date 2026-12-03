@@ -61,6 +61,10 @@ List<KnownIssueSection> knownIssueSections({
         header: t.dlg_known_issues_seek_step_header,
         body: t.dlg_known_issues_seek_step_body,
       ),
+      (
+        header: t.dlg_known_issues_dial_speed_header,
+        body: t.dlg_known_issues_dial_speed_body,
+      ),
     ];
 
 /// Read-only explainer listing the project's known issues and workarounds.

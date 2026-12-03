@@ -232,6 +232,7 @@ const dependencies = <Package>[
   _media_kit,
   _media_kit_video,
   _media_kit_libs_video,
+  _safe_local_storage,
   _path,
   _path_provider,
   _package_info_plus,
@@ -10227,7 +10228,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.''',
       PackageRef('plugin_platform_interface')
     ]);
 
-/// safe_local_storage 2.0.1
+/// safe_local_storage 2.0.7
 const _safe_local_storage = Package(
     name: 'safe_local_storage',
     description:
@@ -10235,7 +10236,7 @@ const _safe_local_storage = Package(
     homepage: 'https://github.com/alexmercerind/safe_local_storage.git',
     repository: 'https://github.com/alexmercerind/safe_local_storage.git',
     authors: [],
-    version: '2.0.1',
+    version: '2.0.7',
     license: '''MIT License
 
 Copyright (c) 2022 Hitesh Kumar Saini <saini123hitesh@gmail.com>

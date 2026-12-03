@@ -75,6 +75,7 @@ class ScenarioCommands {
         duplicatePolicy: source.duplicatePolicy,
         repeatMode: source.repeatMode,
         sourceInternalFirst: source.sourceInternalFirst,
+        keepQueueOrder: source.keepQueueOrder,
       ));
 
       // F2: origin = source; copy Playback State (D1).
@@ -183,6 +184,7 @@ class ScenarioCommands {
       duplicatePolicy: workspace.duplicatePolicy,
       repeatMode: workspace.repeatMode,
       sourceInternalFirst: workspace.sourceInternalFirst,
+      keepQueueOrder: workspace.keepQueueOrder,
     ));
 
     await r.copySources(
@@ -279,6 +281,7 @@ class ScenarioCommands {
       duplicatePolicy: workspace.duplicatePolicy,
       repeatMode: workspace.repeatMode,
       sourceInternalFirst: workspace.sourceInternalFirst,
+      keepQueueOrder: workspace.keepQueueOrder,
       description: description,
     ));
 

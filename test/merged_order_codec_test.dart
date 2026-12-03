@@ -242,5 +242,49 @@ void main() {
       expect(() => SharedIndexCodec.decodeSlices(legacy),
           throwsA(isA<FormatException>()));
     });
+
+    test('a block sequence round-trips with slices and inline batches', () {
+      final bits = BitVectorBuilder(8)..set(1)..set(5);
+      final decoded = SharedIndexCodec.decodeSlices(
+        SharedIndexCodec.encodeSlices(BlocksBaseOrder([
+          StoredSliceBlock(orderKey: 'k', mediaRev: 3, bits: bits.build()),
+          StoredInlineBlock(Int32List.fromList([11, 12, 13])),
+        ])),
+      );
+      expect(decoded, isA<BlocksBaseOrder>());
+      final blocks = (decoded as BlocksBaseOrder).blocks;
+      expect(blocks, hasLength(2));
+      final slice = blocks[0] as StoredSliceBlock;
+      expect(slice.orderKey, 'k');
+      expect(slice.mediaRev, 3);
+      expect(slice.bits.count, 2);
+      expect((blocks[1] as StoredInlineBlock).nodeIds, [11, 12, 13]);
+    });
+
+    test('a corrupt block count is rejected before allocating', () {
+      // version, kindBlocks, varint(255) -- larger than the whole blob.
+      final corrupt = Uint8List.fromList([
+        SharedIndexCodec.version,
+        SharedIndexCodec.kindBlocks,
+        0xFF,
+        0x01,
+      ]);
+      expect(() => SharedIndexCodec.decodeSlices(corrupt),
+          throwsA(isA<FormatException>()));
+    });
+
+    test('a corrupt inline count is rejected before allocating', () {
+      // version, kindBlocks, 1 block, blockInline, varint(255).
+      final corrupt = Uint8List.fromList([
+        SharedIndexCodec.version,
+        SharedIndexCodec.kindBlocks,
+        1,
+        SharedIndexCodec.blockInline,
+        0xFF,
+        0x01,
+      ]);
+      expect(() => SharedIndexCodec.decodeSlices(corrupt),
+          throwsA(isA<FormatException>()));
+    });
   });
 }

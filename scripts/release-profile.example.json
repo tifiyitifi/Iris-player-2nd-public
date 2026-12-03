@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "defaultProfile": "example",
+  "profiles": {
+    "example": {
+      "devBranch": "main",
+      "publicRemote": "public",
+      "publicBranch": "main",
+      "squashBranch": "release/squash",
+      "changelogPath": "CHANGELOG.md",
+      "releaseHeadingFormat": "v{version}",
+      "notesHeadings": ["### Changelog"],
+      "versionFile": "pubspec.yaml",
+      "versionRegex": "^version:\\s*(\\S+)",
+      "versionCodeFile": "",
+      "commitSubjectFormat": "chore(release): v{version}",
+      "tagFormat": "v{version}",
+      "gateScript": "",
+      "gateArgs": [],
+      "ruleScriptGlob": "",
+      "allowedDirty": ["CHANGELOG.md", "pubspec.yaml"],
+      "allowedDirtyPrefixes": [],
+      "fetchArgs": ["--prune", "--no-tags"],
+      "squashMessageFormat": "feat: {version} — {headline}",
+      "watch": false
+    }
+  }
+}

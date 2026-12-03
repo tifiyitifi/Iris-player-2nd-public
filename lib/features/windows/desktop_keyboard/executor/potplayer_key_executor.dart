@@ -392,6 +392,29 @@ class PotPlayerKeyExecutor {
         duration: player.duration));
   }
 
+  /// Strict (exact-landing) relative step for Alt+←/→ (1s) and
+  /// Alt+Shift+←/→ (the configured base step).
+  ///
+  /// The player owns the burst accumulation and the absolute-exact seek, so a
+  /// held key advances by one exact step per repeat even while a frame is still
+  /// decoding. The OSD reads the accumulated landing instead of the pre-seek
+  /// position snapshot, exactly like the keyframe tiers.
+  Future<void> _exactStep({
+    required bool forward,
+    required int seconds,
+  }) async {
+    final t = getLocalizations(context);
+    final int deltaMs = forward ? seconds * 1000 : -seconds * 1000;
+    await player.exactStepRelative(deltaMs);
+    final int? intentMs = player.stepIntentTargetMs?.call();
+    _showOsd(OsdTexts.seek(t,
+        delta: Duration(milliseconds: deltaMs),
+        position: intentMs == null
+            ? _clampedRelativeTarget(player, deltaMs)
+            : Duration(milliseconds: intentMs),
+        duration: player.duration));
+  }
+
   /// Rate the speed keys act on. 前台与副音共享同一倍率 (1:1): X/C/Z only
   /// mutate the foreground rate, and the 副音 engine follows it through
   /// `background_playback_scope` (bgRateLock). Differential 副音 rate is not
@@ -1023,6 +1046,22 @@ class PotPlayerKeyExecutor {
         break;
       case PotPlayerAction.hugeSeekForward:
         await _tierSeek(forward: true, tier: SeekTier.huge);
+        break;
+      // ── Strict (exact-landing) steps ──
+      // Alt+←/→ = fixed one second; Alt+Shift+←/→ = the user's ←/→ step size.
+      case PotPlayerAction.fineSeekBackward:
+        await _exactStep(forward: false, seconds: kFineSeekSeconds);
+        break;
+      case PotPlayerAction.fineSeekForward:
+        await _exactStep(forward: true, seconds: kFineSeekSeconds);
+        break;
+      case PotPlayerAction.strictSeekBackward:
+        await _exactStep(
+            forward: false, seconds: seekTierSeconds(_stepSeconds, SeekTier.small));
+        break;
+      case PotPlayerAction.strictSeekForward:
+        await _exactStep(
+            forward: true, seconds: seekTierSeconds(_stepSeconds, SeekTier.small));
         break;
       case PotPlayerAction.seekStepPopover:
         // Menu-only (Windows right-click > Playback): share the More-menu

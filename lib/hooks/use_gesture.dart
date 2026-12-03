@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:iris/features/background_playback/view/player_control_target_scope.dart';
+import 'package:iris/features/speed/model/enum/speed_gesture_mode.dart';
 import 'package:iris/features/speed/model/speed_gesture_math.dart';
 import 'package:iris/features/speed/model/speed_gesture_resolver.dart';
 import 'package:iris/features/window/playlist_dock/resolve_playlist_dock.dart';
@@ -79,6 +82,8 @@ Gesture useGesture({
   required void Function(Offset position) showSpeedSelector,
   required void Function(double finalSpeed) hideSpeedSelector,
   required void Function(double speed, double visualOffset) updateSelectedSpeed,
+  void Function(double speed, double rowOffset, SpeedGestureRow row)?
+      updateDualAxisSpeed,
   void Function()? showTitleOnly,
 }) {
   final context = useContext();
@@ -202,44 +207,53 @@ Gesture useGesture({
 
       final currentRate = useAppStore().state.rate;
       final closestSpeed = speedStops.reduce((a, b) => (a - currentRate).abs() < (b - currentRate).abs() ? a : b);
-      gestureState.value['initialSpeedIndex'] = speedStops.indexOf(closestSpeed);
+      final int initialIndex = speedStops.indexOf(closestSpeed);
+      final SpeedGestureMode mode = resolveSpeedGestureMode(
+        useAppStore().state,
+        metadataEnabled:
+            useAppStore().state.useMetadataSettings && MetaSettingsModule.ready,
+      );
+      gestureState.value['speedSession'] = SpeedGestureSession(
+        mode: mode,
+        initialIndex: initialIndex,
+        // A preset chip can be off the 0.1 grid (0.25x / 0.75x). Keep that
+        // real rate until the first horizontal step, exactly like the region
+        // engine (SPD-24).
+        initialRate: currentRate,
+      );
 
       showSpeedSelector(details.globalPosition);
-      updateSelectedSpeed(closestSpeed, 0.0);
+      final SpeedGestureSession session =
+          gestureState.value['speedSession'] as SpeedGestureSession;
+      final double anchorSpeed = session.rateAt(speedStops, session.index);
+      updateSelectedSpeed(anchorSpeed, 0.0);
+      updateDualAxisSpeed?.call(anchorSpeed, 0.0, SpeedGestureRow.tenths);
     }
   }
 
   void onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
     if (!(gestureState.value['isLongPress'] as bool)) return;
-
+    final SpeedGestureSession? session =
+        gestureState.value['speedSession'] as SpeedGestureSession?;
+    if (session == null) return;
     final start = gestureState.value['startPanOffset'] as Offset;
     final total = details.globalPosition - start;
 
-    final mode = resolveSpeedGestureMode(
-      useAppStore().state,
-      metadataEnabled:
-          useAppStore().state.useMetadataSettings && MetaSettingsModule.ready,
-    );
-    final int initialIndex =
-        gestureState.value['initialSpeedIndex'] as int? ?? speedStops.indexOf(1.0);
-    final int finalIndex = resolveDualAxisSpeedIndex(
-      baseIndex: initialIndex,
-      total: total,
-      mode: mode,
-      isSelectorVisible: true,
-    );
-    double selectedSpeed = speedStops[finalIndex];
-
-    updateSelectedSpeed(selectedSpeed, total.dx);
+    final ({int index, SpeedGestureRow row, double rowOffset}) next =
+        session.update(total);
+    final double selectedSpeed = session.rateAt(speedStops, next.index);
+    updateSelectedSpeed(selectedSpeed, next.rowOffset);
+    updateDualAxisSpeed?.call(selectedSpeed, next.rowOffset, next.row);
     if (useAppStore().state.rate != selectedSpeed) {
       HapticFeedback.selectionClick();
-      useAppStore().updateRate(selectedSpeed);
+      useAppStore().updateRateLive(selectedSpeed);
     }
   }
 
   void onLongPressEnd(LongPressEndDetails details) {
     if (gestureState.value['isLongPress'] as bool) {
       hideSpeedSelector(useAppStore().state.rate);
+      unawaited(useAppStore().commitRate());
     }
     gestureState.value['isLongPress'] = false;
     gestureState.value['isTouch'] = false;
@@ -248,6 +262,7 @@ Gesture useGesture({
   void onLongPressCancel() {
     if (gestureState.value['isLongPress'] as bool) {
       hideSpeedSelector(useAppStore().state.rate);
+      unawaited(useAppStore().commitRate());
     }
     gestureState.value['isLongPress'] = false;
     gestureState.value['isTouch'] = false;

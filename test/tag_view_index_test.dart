@@ -13,6 +13,7 @@ import 'package:iris/features/scenario_playback/model/db/dao/scenario_states_dao
 import 'package:iris/features/scenario_playback/model/db/dao/scenarios_dao.dart';
 import 'package:iris/features/scenario_playback/model/db/repositories/scenario_repository.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/resolver/scenario_resolver.dart';
 import 'package:iris/features/scenario_playback/resolver/scenario_source_provider.dart';
@@ -175,6 +176,39 @@ void main() {
     final counts = await sharedResolverWith().tagIntersectionCountsFor(sid);
     expect(counts, isNotNull);
     expect(counts![tag.id], 2);
+  });
+
+  test('a custom order never serves the generation built for the old order',
+      () async {
+    await seedMedia(4);
+    final sid = await buildScenario(shared: true);
+    final tag = await tagRepo.createTag(name: 't');
+    await tagRepo.addMember(
+        tagId: tag.id, storageId: 'st1', pathSegments: ['A/0001.mp4']);
+
+    // The sequential generation is usable: every direct reader answers.
+    expect(
+        await sharedResolverWith()
+            .resolveTagViewIndexed(scenarioId: sid, tagId: tag.id),
+        isNotNull);
+    expect(await sharedResolverWith().tagIntersectionCountsFor(sid), isNotNull);
+    expect(await sharedResolverWith().searchVmGroupsIndexed(sid), isNotNull);
+
+    // The queue switched to custom without a rebuild: the rows are now stale
+    // for every reader that resolves `currentBuildId` itself.
+    final scenario = (await scenarioRepo.getScenario(sid))!;
+    await scenarioRepo.updateScenario(
+        scenario.copyWith(order: PlaybackOrder.custom));
+
+    expect(
+        await sharedResolverWith()
+            .resolveTagViewIndexed(scenarioId: sid, tagId: tag.id),
+        isNull,
+        reason: 'the tag view must fall back to the live walk');
+    expect(await sharedResolverWith().tagIntersectionCountsFor(sid), isNull,
+        reason: 'counts must fall back to the live walk');
+    expect(await sharedResolverWith().searchVmGroupsIndexed(sid), isNull,
+        reason: 'VM search must fall back to the live walk');
   });
 
   test('tagIntersectionCountsFor drops members past the tag retention',

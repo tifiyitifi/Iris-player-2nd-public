@@ -24,6 +24,7 @@ import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart
 import 'package:iris/features/scenario_playback/model/enum/exclude_scope.dart';
 import 'package:iris/features/scenario_playback/model/enum/exclude_rule_kind.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/resolver/scenario_queue_builder.dart';
@@ -307,7 +308,10 @@ class ScenarioResolver {
   /// size/duration in the ORDER BY.
   /// v5 = merged base order v2: a stream carries its ORDER LENGTH, so a sparse
   /// (sub-range) contribution is representable instead of being refused.
-  static const int indexFormatVersion = 5;
+  /// v6 = the custom order is persisted as a sequence of append blocks
+  /// (decision 0011), and the signature covers a row's placement and its append
+  /// batch/`created_at` (both now shape the queue).
+  static const int indexFormatVersion = 6;
 
   /// The decoded shared index for [buildId], or null when it is absent,
   /// unreadable, or was built against a revision whose order is gone.
@@ -333,7 +337,67 @@ class ScenarioResolver {
       final stored = SharedIndexCodec.decodeSlices(blobs.slices);
       final accepted = SharedIndexCodec.decodeBitmap(blobs.accepted);
       final BaseOrderView base;
-      if (stored is MultiBaseOrder) {
+      if (stored is BlocksBaseOrder) {
+        // Custom order: concatenated append blocks (decision 0011). Orders are
+        // read once per (key, revision); two blocks may share a storage's order.
+        final orders = <String, Int32List?>{};
+        Future<Int32List?> readOrder(String key, int rev) async {
+          final cacheKey = '$key@$rev';
+          if (orders.containsKey(cacheKey)) return orders[cacheKey];
+          final order = await orderDao.read(key, mediaRev: rev);
+          orders[cacheKey] = order;
+          return order;
+        }
+
+        final blocks = <BaseOrderBlock>[];
+        var entries = 0;
+        for (final block in stored.blocks) {
+          switch (block) {
+            case StoredSliceBlock():
+              final order = await readOrder(block.orderKey, block.mediaRev);
+              // A bitmap is positions in THIS sequence: a different length
+              // means the blob does not describe the order the store holds.
+              if (order == null || order.length != block.bits.length) {
+                _log.w('shared index unusable for build=$buildId: slice order '
+                    '"${block.orderKey}" missing or its length changed');
+                return null;
+              }
+              blocks.add(SliceOrderBlock(order: order, bits: block.bits));
+              entries += block.bits.count;
+            case StoredInlineBlock():
+              blocks.add(InlineOrderBlock(block.nodeIds));
+              entries += block.nodeIds.length;
+            case StoredMergedBlock():
+              final mergedOrders = <Int32List>[];
+              for (final stream in block.order.streams) {
+                final order = await readOrder(stream.orderKey, stream.mediaRev);
+                // A missing or length-mismatched order would map ranks to the
+                // wrong nodes; refuse the whole generation instead.
+                if (order == null || order.length != stream.orderLength) {
+                  _log.w('shared index unusable for build=$buildId: merged '
+                      'block order "${stream.orderKey}" missing or its length '
+                      'changed');
+                  return null;
+                }
+                mergedOrders.add(order);
+              }
+              blocks.add(
+                  MergedOrderBlock(order: block.order, orders: mergedOrders));
+              entries += block.order.length;
+          }
+        }
+        final placeholderCount = accepted.length - entries;
+        if (placeholderCount < 0) {
+          _log.w('shared index unusable for build=$buildId: block entries '
+              '$entries exceed the accepted space ${accepted.length}');
+          return null;
+        }
+        base = BlockSequenceBaseOrder(
+          blocks: blocks,
+          accepted: accepted,
+          placeholderCount: placeholderCount,
+        );
+      } else if (stored is MultiBaseOrder) {
         final merged = stored.order;
         final orders = <Int32List>[];
         for (final stream in merged.streams) {
@@ -536,7 +600,11 @@ class ScenarioResolver {
     // Only the direction that shapes the PERSISTED BASE order belongs here.
     // Shuffling forces the base order to ASC and its direction is a read-time
     // view, so neither `order` nor the shuffle direction may invalidate the
-    // index — a shuffle refresh has to reuse the stored generation.
+    // index — a shuffle refresh has to reuse the stored generation. The custom
+    // mode does change the persisted shape (a block sequence, decision 0011)
+    // and its block order depends on each row's placement and append batch, so
+    // all of those terms must invalidate a generation built before them.
+    mix(scenario?.order == PlaybackOrder.custom ? 'custom' : 'ordered');
     mix(baseDirectionOf(scenario).name);
     mix(scenario?.duplicatePolicy.name);
     mix(scenario?.sourceInternalFirst);
@@ -548,6 +616,8 @@ class ScenarioResolver {
       mix(s.recursive);
       mix(s.sourceKind.name);
       mix(s.sortOrder);
+      mix(s.placement?.name);
+      mix(s.createdAt?.millisecondsSinceEpoch);
     }
     mix('items');
     for (final i in items) {
@@ -555,6 +625,9 @@ class ScenarioResolver {
       mix(i.storageId);
       mix(i.path);
       mix(i.addOrder);
+      mix(i.placement?.name);
+      mix(i.batchId);
+      mix(i.createdAt?.millisecondsSinceEpoch);
     }
     mix('excludes');
     for (final e in excludes) {
@@ -591,8 +664,10 @@ class ScenarioResolver {
   /// Lazy trigger point (a): the playback store calls this before serving the
   /// first page of a scenario view. The build materializes the scenario's
   /// ACCEPTED effective stream once, derives rule-dimension groups, and writes
-  /// a staged generation that is flipped atomically. Returns the build id, or
-  /// 0 when the index is disabled / the stream is empty.
+  /// a generation that is flipped atomically. Returns the build id, or 0 when
+  /// nothing is published: the index is disabled, the stream is empty, or the
+  /// representation cannot express the walk (the reads then use the legacy
+  /// walk).
   ///
   /// Heavy work is data-dependent and must run off the hot path; callers gate
   /// it behind a progress mask.
@@ -604,6 +679,12 @@ class ScenarioResolver {
     if (dao == null) return 0;
 
     final scenario = await repo.getScenario(scenarioId);
+    // The custom order IS representable since decision 0011: its queue is a
+    // sequence of append blocks, so the persisted shape stores the blocks
+    // instead of a single global interleave. A generation built for a different
+    // order must not be served: the definition signature carries the custom
+    // flag, so switching order rebuilds.
+    final customOrder = scenario?.order == PlaybackOrder.custom;
     final sources = await repo.getSources(scenarioId);
     final items = await repo.getExplicitItems(scenarioId);
     final exclusions = await repo.getExcludeRules(scenarioId);
@@ -626,6 +707,7 @@ class ScenarioResolver {
       sortField: sortField,
       segmentDirection: segmentDirection,
       sourceInternalFirst: sourceInternalFirst,
+      order: scenario?.order ?? PlaybackOrder.sequential,
     );
     final exclusionSet = await _buildExclusionSet(exclusions);
     final total = _estimateTotal(segments);
@@ -640,6 +722,7 @@ class ScenarioResolver {
       sortField: sortField,
       direction: segmentDirection,
       grouped: sourceInternalFirst,
+      groupByAppend: customOrder,
     );
     final singleSource =
         segments.length == 1 && segments.single is _SourceSegment;
@@ -678,10 +761,17 @@ class ScenarioResolver {
     final acceptedReal = List<bool>.filled(collection.real.length, false);
     final acceptedPlaceholders =
         List<bool>.filled(collection.placeholders.length, false);
+    // Accepted stream rank of each real item (-1 when exclusion/dedup dropped
+    // it). Only the custom (block) build needs it: the block sequence partitions
+    // `collection.real`, and a dropped row must not shift a block boundary.
+    final blocks = collection.blocks;
+    final realRank =
+        blocks == null ? null : List<int>.filled(collection.real.length, -1);
     for (var i = 0; i < collection.real.length; i++) {
       final accepted = accept(collection.real[i]);
       if (accepted == null) continue;
       acceptedReal[i] = true;
+      if (realRank != null) realRank[i] = stream.length;
       stream.add(accepted);
     }
     // Placeholders are appended AFTER the sorted entries (D5), so an empty
@@ -692,6 +782,13 @@ class ScenarioResolver {
       acceptedPlaceholders[i] = true;
       stream.add(accepted);
     }
+
+    // The append block each stream rank belongs to (custom order only). The
+    // element permutation may re-sort INSIDE a block but never move a row out
+    // of it (decision 0013), or a head append would fall back into the middle.
+    final blockOfRank = blocks == null
+        ? null
+        : _blockOfRankFor(blocks, realRank!, stream.length);
 
     final vmRules = await _vmRulesFor(scenarioId);
     // 虚拟剪播: the ACTIVE plan's kept ranges become the member's timeline (any
@@ -710,15 +807,20 @@ class ScenarioResolver {
       cutRanges: fakeCut.rangesByKey,
     );
 
-    // VM rows sort by the totals they DISPLAY. The permutation only exists when
-    // the scenario actually merged something; it is encoded beside the base
-    // order so the read side can page/number on the element axis without a walk.
+    // VM rows sort by the totals they DISPLAY, but only INSIDE the append block
+    // they already belong to (decision 0013): a custom queue's head/middle/tail
+    // shape is not a sort, so a global permutation would re-order the pinned
+    // batches back into the middle.
+    // The permutation only exists when the scenario actually merged something;
+    // it is encoded beside the base order so the read side can page/number on
+    // the element axis without a walk.
     final elementOrder = _elementOrderFor(
       stream: stream,
       plan: plan,
       sortField: sortField,
       direction: segmentDirection,
       grouped: sourceInternalFirst,
+      blockOfRank: blockOfRank,
     );
 
     // The persisted shape, or a refusal reason. The gate still holds the same
@@ -742,41 +844,83 @@ class ScenarioResolver {
         elementOrder: elementOrder == null
             ? null
             : SharedIndexCodec.encodeElementOrder(elementOrder),
+        blocks: collection.blocks,
       );
     }
 
-    // Allocate the build id INSIDE the transaction: it is globally unique and is
-    // the key the reads resolve, so two scenarios building at once must not read
-    // the same MAX(build_id).
+    // NO REPRESENTATION → publish NO generation.
     //
-    // The v43 row tables are no longer written: the shared index below is the
-    // ONLY persisted representation, and a scenario it cannot express falls back
-    // to the legacy walk. The meta row stays (the shared index's GC and every
-    // read path's `currentBuildId` need it).
-    late int buildId;
-    await dao.transaction(() async {
-      buildId = await dao.nextBuildId();
-      await dao.writeBuildMeta(
-        scenarioId: scenarioId,
-        buildId: buildId,
-        baseCount: plan.totalRanks,
-        entryCount: plan.entries.length,
-      );
-    });
-    await dao.evictOtherBuilds(scenarioId, buildId);
-    if (encoded.blobs != null) {
-      await _writeSharedIndex(buildId, encoded.blobs!);
-    } else {
+    // A generation is its blob AND the meta row every read resolves
+    // (`currentBuildId`). Writing the meta row alone is what left the real
+    // machine on `currentBuildId = <id>` with no blob: every page read then
+    // logged "shared index absent" and walked, forever, until the next rebuild.
+    // Dropping the stale generation instead makes the answer a plain "no index"
+    // (build id 0), which the store caches without rebuilding on every page.
+    if (encoded.blobs == null) {
       _logUnrepresentable(scenarioId, plan,
           refused: scope != null, reason: encoded.reason);
+      await _dropGeneration(scenarioId);
+      return 0;
+    }
+    final blobs = encoded.blobs!;
+
+    // PUBLISH the generation in ONE transaction.
+    //
+    // The meta row is what every read resolves, so it must never become visible
+    // before the blob it points at is committed: a page read in that window
+    // found `currentBuildId` set and no blob, fell back to the legacy walk and
+    // logged "shared index absent" while the build was still in flight (and a
+    // crash in between left that state behind for good). Blob first, then the
+    // meta row, then the eviction of the previous generations — all or nothing.
+    //
+    // The v43 row tables are no longer written: the shared index is the ONLY
+    // persisted representation. The meta row stays (the shared index's GC and
+    // every read path's `currentBuildId` need it).
+    //
+    // The build id is allocated inside the same transaction: it is globally
+    // unique and is the key the reads resolve, so two scenarios building at once
+    // must not read the same MAX(build_id).
+    late int buildId;
+    try {
+      await dao.transaction(() async {
+        buildId = await dao.nextBuildId();
+        await _writeSharedIndex(buildId, blobs);
+        await dao.writeBuildMeta(
+          scenarioId: scenarioId,
+          buildId: buildId,
+          baseCount: plan.totalRanks,
+          entryCount: plan.entries.length,
+        );
+        await dao.evictOtherBuilds(scenarioId, buildId);
+      });
+    } catch (e) {
+      // Nothing was published (the transaction rolled back): the previous
+      // generation still describes the PREVIOUS definition, so it must go with
+      // its stored signature or a cold start would reuse it. The reads then walk.
+      _log.w('shared index write failed (scenario=$scenarioId): $e');
+      await _dropGeneration(scenarioId);
+      return 0;
     }
     // Drop every shared generation no live build owns — the meta eviction above
-    // is exactly what makes the previous generation stale. This must run even
-    // when THIS build persisted nothing (a scenario that stopped being
-    // representable): leaving the old blob behind would be dead weight until
-    // some unrelated build happened to GC.
+    // is exactly what makes the previous generation stale. Safe against an
+    // in-flight build elsewhere: a blob and its meta row commit together, so no
+    // live generation is ever seen without one.
     await _sharedIndexDao?.gcStaleGenerations();
     return buildId;
+  }
+
+  /// Drops [scenarioId]'s generation and its stored signature.
+  ///
+  /// Used when a build could not publish one: the old generation belongs to the
+  /// old definition, and leaving its signature behind would let the cold-start
+  /// fast path reuse it.
+  Future<void> _dropGeneration(String scenarioId) async {
+    try {
+      await _queueIndexDao?.clearScenario(scenarioId);
+      await _sharedIndexDao?.gcStaleGenerations();
+    } catch (e) {
+      _log.w('queue index drop failed (scenario=$scenarioId): $e');
+    }
   }
 
   /// Prepares the shared ORDERS for one build, or null when they cannot be
@@ -831,10 +975,24 @@ class ScenarioResolver {
     required ScenarioSortField sortField,
     required SortDirection direction,
     required bool grouped,
+    bool groupByAppend = false,
   }) async {
-    final real = <EffectivePlaybackItem>[];
+    // The custom order is head block + ordinary middle + tail block. The pinned
+    // blocks stack by APPEND RECENCY (newest first at the head, newest last at
+    // the tail, decision 0009) and each block keeps the base comparator inside;
+    // the middle stays one globally sorted block (decision 0002). Outside the
+    // custom order every segment reports a null placement, so all three buckets
+    // collapse into `middle`.
+    final head = <(_Segment, EffectivePlaybackItem)>[];
+    final middle = <(_Segment, EffectivePlaybackItem)>[];
+    final tail = <(_Segment, EffectivePlaybackItem)>[];
     final placeholders = <EffectivePlaybackItem>[];
     for (final segment in segments) {
+      final bucket = switch (segment.scenarioPlacement) {
+        ScenarioPlacement.head => head,
+        ScenarioPlacement.tail => tail,
+        null => middle,
+      };
       for (var local = 0; local < segment.count; local++) {
         final item = await segment.resolve(local);
         if (item == null) continue;
@@ -843,31 +1001,89 @@ class ScenarioResolver {
         if (!item.available || _nodeIdOf(item) < 0) {
           placeholders.add(item);
         } else {
-          real.add(item);
+          bucket.add((segment, item));
         }
       }
     }
-    final singleSource =
-        segments.length == 1 && segments.single is _SourceSegment;
-    if (!singleSource && real.length > 1) {
-      final comparator = ScenarioOrderComparator(
-        field: sortField,
-        direction: direction,
-        grouped: grouped,
-      );
-      real.sort((a, b) => comparator.compare(a.media, b.media));
+
+    final comparator = ScenarioOrderComparator(
+      field: sortField,
+      direction: direction,
+      grouped: grouped,
+    );
+
+    /// Orders one pinned block as a sequence of APPEND BLOCKS (decision 0009):
+    /// the head takes the newest block first, the tail the newest last, and the
+    /// rows inside one block keep the base comparator. [newestFirst] is null for
+    /// the middle block, which stays one globally sorted block (decision 0002).
+    final blocks = <_BaseBlock>[];
+    void appendBlock(
+      List<(_Segment, EffectivePlaybackItem)> block,
+      List<EffectivePlaybackItem> out, {
+      bool? newestFirst,
+    }) {
+      if (block.isEmpty) return;
+      if (newestFirst == null) {
+        final onlySegment = block.first.$1;
+        final singleSource = onlySegment is _SourceSegment &&
+            block.every((e) => identical(e.$1, onlySegment));
+        if (!singleSource && block.length > 1) {
+          block.sort((a, b) => comparator.compare(a.$2.media, b.$2.media));
+        }
+        final rows = [for (final e in block) e.$2];
+        out.addAll(rows);
+        if (groupByAppend) {
+          blocks.add(_BaseBlock(singleSource ? onlySegment : null, rows));
+        }
+        return;
+      }
+      // One entry per append action, in first-seen order (the stable tie-break
+      // for two appends inside the same clock second).
+      final groups = <_Segment, List<EffectivePlaybackItem>>{};
+      for (final entry in block) {
+        (groups[entry.$1] ??= <EffectivePlaybackItem>[]).add(entry.$2);
+      }
+      final segments = groups.keys.toList(growable: false);
+      final firstSeen = {
+        for (var i = 0; i < segments.length; i++) segments[i]: i,
+      };
+      segments.sort((a, b) {
+        final byRecency = _compareAppendAt(a.appendAt, b.appendAt);
+        final ordered = newestFirst ? -byRecency : byRecency;
+        return ordered != 0 ? ordered : firstSeen[a]!.compareTo(firstSeen[b]!);
+      });
+      for (final segment in segments) {
+        final rows = groups[segment]!;
+        // A source block already enumerates the storage's own order.
+        if (segment is! _SourceSegment && rows.length > 1) {
+          rows.sort((a, b) => comparator.compare(a.media, b.media));
+        }
+        out.addAll(rows);
+        if (groupByAppend) blocks.add(_BaseBlock(segment, rows));
+      }
     }
-    return _BaseCollection(real: real, placeholders: placeholders);
+
+    final real = <EffectivePlaybackItem>[];
+    appendBlock(head, real, newestFirst: true);
+    appendBlock(middle, real);
+    appendBlock(tail, real, newestFirst: false);
+    return _BaseCollection(
+      real: real,
+      placeholders: placeholders,
+      blocks: groupByAppend ? blocks : null,
+    );
   }
 
   /// Encodes the persisted representation of the base order built by this walk.
   ///
-  /// Two shapes, selected by the scenario's structure:
+  /// Three shapes, selected by the scenario's structure:
   ///
   ///  - `SingleBaseOrder` (kind 0) for the one-source case: one storage's shared
   ///    order plus a membership bitmap. Byte-identical to the pre-change index.
   ///  - `MultiBaseOrder` (kind 1) otherwise: the global interleave of the
   ///    storages' shared orders, as `(stream, rank)` varints.
+  ///  - `BlocksBaseOrder` (kind 2) for the custom order: the append blocks in
+  ///    queue order (decision 0011).
   ///
   /// Returns a null blob plus a reason when an invariant does not hold; the
   /// caller then logs the refusal and persists nothing.
@@ -882,12 +1098,28 @@ class ScenarioResolver {
     required List<bool> acceptedPlaceholders,
     required ScenarioQueuePlan plan,
     required Uint8List? elementOrder,
+    List<_BaseBlock>? blocks,
   }) {
     final overlay = SharedRowOverlay.fromPlan(
       baseCount: plan.totalRanks,
       entries: plan.entries,
       groupsById: {for (final g in plan.groups) g.groupId: g},
     );
+
+    if (blocks != null) {
+      return _finishBlockIndex(
+        scope: scope,
+        blocks: blocks,
+        overlay: overlay,
+        total: total,
+        real: real,
+        placeholders: placeholders,
+        acceptedReal: acceptedReal,
+        acceptedPlaceholders: acceptedPlaceholders,
+        plan: plan,
+        elementOrder: elementOrder,
+      );
+    }
 
     if (singleSource) {
       final storageId = singleStorageId;
@@ -965,45 +1197,9 @@ class ScenarioResolver {
     }
 
     // Merged shape: one stream per contributing storage, in a stable order.
-    final storages = scope.streamStorages;
-    if (storages.isEmpty) {
-      return (blobs: null, reason: 'no storage contributes to the base order');
-    }
-    final counts = List<int>.filled(storages.length, 0);
-    final entries = <({int stream, int rank})>[];
-    for (final item in real) {
-      final storageId = item.media.storageId;
-      final stream = scope.streamIndexOf(storageId);
-      final position = scope.positionOfNode(storageId, _nodeIdOf(item));
-      if (stream == null || position == null) {
-        return (
-          blobs: null,
-          reason: 'node ${_nodeIdOf(item)} of storage $storageId is absent '
-              'from the shared order',
-        );
-      }
-      counts[stream]++;
-      entries.add((stream: stream, rank: position));
-    }
-    final MergedOrder order;
-    try {
-      order = MergedOrder.decode(MergedOrder.encodeEntries(
-        streams: [
-          for (var i = 0; i < storages.length; i++)
-            MergedOrderStream(
-              orderKey: scope.orderKeyOf[storages[i]]!,
-              mediaRev: scope.mediaRevOf[storages[i]]!,
-              count: counts[i],
-              orderLength: scope.orderOf[storages[i]]!.length,
-            ),
-        ],
-        entries: entries,
-      ))!;
-    } catch (e) {
-      // A rank that DECREASES means the comparator and the shared order's
-      // ORDER BY disagree — never persist a base order the reader would
-      // misinterpret.
-      return (blobs: null, reason: 'merged base order is not a valid merge: $e');
+    final merged = _mergedOrderFor(real, scope);
+    if (merged.order == null) {
+      return (blobs: null, reason: merged.reason);
     }
     final accepted = _acceptedBitmap(
       real: real.length,
@@ -1020,7 +1216,166 @@ class ScenarioResolver {
     return (
       blobs: _SharedIndexBlobs(
         baseCount: plan.totalRanks,
-        slices: SharedIndexCodec.encodeSlices(MultiBaseOrder(order)),
+        slices: SharedIndexCodec.encodeSlices(MultiBaseOrder(merged.order!)),
+        accepted: SharedIndexCodec.encodeBitmap(accepted),
+        absorbed: SharedIndexCodec.encodeBitmap(overlay.absorbed),
+        groupRows: SharedIndexCodec.encodeGroups(overlay.groupRows),
+        placeholders: SharedIndexCodec.encodePlaceholders(overlay.placeholders),
+        occurrence: SharedIndexCodec.encodeIntMap(overlay.occurrence),
+        flags: SharedIndexCodec.encodeIntMap(overlay.flags),
+        elementOrder: elementOrder,
+      ),
+      reason: null,
+    );
+  }
+
+  /// A global interleave of [items] over the scope's shared orders, or a reason
+  /// it cannot be expressed (a node absent from its order, or a rank that does
+  /// not increase — the comparator and the shared ORDER BY disagree).
+  ({MergedOrder? order, String? reason}) _mergedOrderFor(
+    List<EffectivePlaybackItem> items,
+    _SharedOrderScope scope,
+  ) {
+    final storages = scope.streamStorages;
+    if (storages.isEmpty) {
+      return (order: null, reason: 'no storage contributes to the base order');
+    }
+    final counts = List<int>.filled(storages.length, 0);
+    final entries = <({int stream, int rank})>[];
+    for (final item in items) {
+      final storageId = item.media.storageId;
+      final stream = scope.streamIndexOf(storageId);
+      final position = scope.positionOfNode(storageId, _nodeIdOf(item));
+      if (stream == null || position == null) {
+        return (
+          order: null,
+          reason: 'node ${_nodeIdOf(item)} of storage $storageId is absent '
+              'from the shared order',
+        );
+      }
+      counts[stream]++;
+      entries.add((stream: stream, rank: position));
+    }
+    try {
+      final order = MergedOrder.decode(MergedOrder.encodeEntries(
+        streams: [
+          for (var i = 0; i < storages.length; i++)
+            MergedOrderStream(
+              orderKey: scope.orderKeyOf[storages[i]]!,
+              mediaRev: scope.mediaRevOf[storages[i]]!,
+              count: counts[i],
+              orderLength: scope.orderOf[storages[i]]!.length,
+            ),
+        ],
+        entries: entries,
+      ));
+      if (order == null) {
+        return (order: null, reason: 'merged base order did not decode');
+      }
+      return (order: order, reason: null);
+    } catch (e) {
+      return (order: null, reason: 'merged base order is not a valid merge: $e');
+    }
+  }
+
+  /// The custom order as a sequence of append blocks (decision 0011).
+  ///
+  /// Each block is stored in the cheapest shape that keeps its EXACT row order:
+  /// a source block as a membership bitmap over that storage's shared order (the
+  /// provider enumerates it, so its positions ascend), an explicit batch inline,
+  /// and the ordinary middle as a merged interleave. Concatenating them is the
+  /// virtual space the `accepted` bitmap indexes.
+  ({_SharedIndexBlobs? blobs, String? reason}) _finishBlockIndex({
+    required _SharedOrderScope scope,
+    required List<_BaseBlock> blocks,
+    required SharedRowOverlay overlay,
+    required int total,
+    required List<EffectivePlaybackItem> real,
+    required List<EffectivePlaybackItem> placeholders,
+    required List<bool> acceptedReal,
+    required List<bool> acceptedPlaceholders,
+    required ScenarioQueuePlan plan,
+    required Uint8List? elementOrder,
+  }) {
+    final stored = <StoredBlock>[];
+    var blockEntries = 0;
+    for (final block in blocks) {
+      if (block.items.isEmpty) continue;
+      blockEntries += block.items.length;
+      final segment = block.segment;
+      if (segment is _SourceSegment) {
+        final storageId = segment.source.storageId;
+        final order = scope.orderOf[storageId];
+        final orderKey = scope.orderKeyOf[storageId];
+        final mediaRev = scope.mediaRevOf[storageId];
+        if (order == null || orderKey == null || mediaRev == null) {
+          return (blobs: null, reason: 'no shared order for $storageId');
+        }
+        final builder = BitVectorBuilder(order.length);
+        var lastPosition = -1;
+        for (final item in block.items) {
+          final position = scope.positionOfNode(storageId, _nodeIdOf(item));
+          if (position == null) {
+            return (
+              blobs: null,
+              reason: 'block node ${_nodeIdOf(item)} is absent from the shared '
+                  'order of $storageId',
+            );
+          }
+          // The block enumerates the storage's own order; a decreasing position
+          // would silently reorder the rows the walk produced.
+          if (position <= lastPosition) {
+            return (
+              blobs: null,
+              reason: 'block order != shared order at position $position '
+                  '(last $lastPosition)',
+            );
+          }
+          lastPosition = position;
+          builder.set(position);
+        }
+        stored.add(StoredSliceBlock(
+          orderKey: orderKey,
+          mediaRev: mediaRev,
+          bits: builder.build(),
+        ));
+      } else if (segment is _ExplicitSegment) {
+        stored.add(StoredInlineBlock(
+          Int32List.fromList([
+            for (final item in block.items) _nodeIdOf(item),
+          ]),
+        ));
+      } else {
+        final merged = _mergedOrderFor(block.items, scope);
+        if (merged.order == null) {
+          return (blobs: null, reason: merged.reason);
+        }
+        stored.add(StoredMergedBlock(merged.order!));
+      }
+    }
+    if (blockEntries != real.length) {
+      return (
+        blobs: null,
+        reason: 'block entries $blockEntries != real rows ${real.length}',
+      );
+    }
+    final accepted = _acceptedBitmap(
+      real: real.length,
+      placeholders: placeholders.length,
+      acceptedReal: acceptedReal,
+      acceptedPlaceholders: acceptedPlaceholders,
+    );
+    if (accepted.length != total || accepted.count != plan.totalRanks) {
+      return (
+        blobs: null,
+        reason: 'accepted set mismatch (virtualSize ${accepted.length} vs '
+            '$total, count ${accepted.count} vs ${plan.totalRanks})',
+      );
+    }
+    return (
+      blobs: _SharedIndexBlobs(
+        baseCount: plan.totalRanks,
+        slices: SharedIndexCodec.encodeSlices(BlocksBaseOrder(stored)),
         accepted: SharedIndexCodec.encodeBitmap(accepted),
         absorbed: SharedIndexCodec.encodeBitmap(overlay.absorbed),
         groupRows: SharedIndexCodec.encodeGroups(overlay.groupRows),
@@ -1051,6 +1406,33 @@ class ScenarioResolver {
     return builder.build();
   }
 
+  /// Maps every ACCEPTED stream rank to its append-block index (decision 0013).
+  ///
+  /// [blocks] partitions the real items of the walk; `realRank[i]` is the stream
+  /// rank real item `i` landed on, or -1 when exclusion/dedup dropped it. Ranks
+  /// after the last block are placeholders and get `blocks.length`, a bucket of
+  /// their own, so the element permutation can never lift one above real media.
+  ///
+  /// Returns null for a non-custom build (no block sequence), which keeps the
+  /// historical whole-queue totals order — a no-op on an already sorted view.
+  static List<int>? _blockOfRankFor(
+    List<_BaseBlock>? blocks,
+    List<int> realRank,
+    int streamLength,
+  ) {
+    if (blocks == null) return null;
+    final out = List<int>.filled(streamLength, blocks.length);
+    var real = 0;
+    for (var b = 0; b < blocks.length; b++) {
+      final count = blocks[b].items.length;
+      for (var k = 0; k < count && real < realRank.length; k++, real++) {
+        final rank = realRank[real];
+        if (rank >= 0) out[rank] = b;
+      }
+    }
+    return out;
+  }
+
   /// Element-axis permutation for a VM view: the queue's base rows (a file or a
   /// whole merged group) sorted by the key the row DISPLAYS, so a group sits
   /// where its totals belong instead of at its first member's rank.
@@ -1058,6 +1440,11 @@ class ScenarioResolver {
   /// Only the element axis moves: the base order (and therefore every rank in
   /// the persisted blob) stays the file order, which is what keeps the index
   /// rebuildable and the member ranks valid.
+  ///
+  /// [blockOfRank] (custom order only) pins the permutation to the append blocks:
+  /// a row may sort by its totals INSIDE its block, never across one, so the
+  /// head/tail batches keep their place (decision 0013). Null keeps the
+  /// historical whole-queue order, which is a no-op on a globally sorted view.
   ///
   /// Returns null unless at least one group exists — a scenario without VM
   /// rules never pays for a permutation.
@@ -1067,6 +1454,7 @@ class ScenarioResolver {
     required ScenarioSortField sortField,
     required SortDirection direction,
     required bool grouped,
+    List<int>? blockOfRank,
   }) {
     if (plan.groups.isEmpty) return null;
     final groupById = {for (final g in plan.groups) g.groupId: g};
@@ -1125,6 +1513,17 @@ class ScenarioResolver {
       grouped: grouped,
     );
     elements.sort((a, b) {
+      if (blockOfRank != null) {
+        final ba = a.rank < blockOfRank.length
+            ? blockOfRank[a.rank]
+            : blockOfRank.length;
+        final bb = b.rank < blockOfRank.length
+            ? blockOfRank[b.rank]
+            : blockOfRank.length;
+        // Blocks are ABSOLUTE: the head/middle/tail shape is the user's order,
+        // and no totals comparison may move a row across that boundary.
+        if (ba != bb) return ba.compareTo(bb);
+      }
       final byKey = comparator.compare(a.key, b.key);
       // Base rank closes the order: two rows keyed identically must still land
       // deterministically (and the permutation must stay a permutation).
@@ -1176,28 +1575,25 @@ class ScenarioResolver {
 
   /// Persists the shared index for [buildId].
   ///
-  /// Best-effort and deliberately OUTSIDE the meta transaction: a failure here
-  /// leaves a generation whose reads fall back to the legacy walk, whereas a
-  /// failure inside the transaction would roll the whole build back.
+  /// Runs INSIDE the publish transaction (see [buildQueueIndex]) and therefore
+  /// throws on failure: a generation's meta row and its blob must become visible
+  /// together, so the caller rolls the whole publication back rather than leave
+  /// a `currentBuildId` without a blob.
   Future<void> _writeSharedIndex(int buildId, _SharedIndexBlobs blobs) async {
     final shared = _sharedIndexDao;
     if (shared == null) return;
-    try {
-      await shared.write(
-        buildId,
-        baseCount: blobs.baseCount,
-        slices: blobs.slices,
-        accepted: blobs.accepted,
-        absorbed: blobs.absorbed,
-        groupRows: blobs.groupRows,
-        placeholders: blobs.placeholders,
-        occurrence: blobs.occurrence,
-        flags: blobs.flags,
-        elementOrder: blobs.elementOrder,
-      );
-    } catch (e) {
-      _log.w('shared index write failed (build=$buildId): $e');
-    }
+    await shared.write(
+      buildId,
+      baseCount: blobs.baseCount,
+      slices: blobs.slices,
+      accepted: blobs.accepted,
+      absorbed: blobs.absorbed,
+      groupRows: blobs.groupRows,
+      placeholders: blobs.placeholders,
+      occurrence: blobs.occurrence,
+      flags: blobs.flags,
+      elementOrder: blobs.elementOrder,
+    );
   }
 
   /// The scoped media revision the shared orders are stamped with. One source
@@ -1347,6 +1743,7 @@ class ScenarioResolver {
       sortField: effectiveSortField,
       segmentDirection: segmentDirection,
       sourceInternalFirst: effectiveSourceInternalFirst,
+      order: effectiveOrder,
     );
     final total = _estimateTotal(segments);
     await _prepareSegments(segments, total);
@@ -1631,6 +2028,34 @@ class ScenarioResolver {
     return overlay.baseCount - overlay.absorbed.count;
   }
 
+  /// The persisted generation a DIRECT reader may use, or 0.
+  ///
+  /// The page reads go through `ensureQueueIndex`, but the tag view, VM search
+  /// and occurrence recovery resolve `currentBuildId` themselves. They must not
+  /// serve a row set built for the OTHER order: switching to/from custom changes
+  /// the queue's shape, and before the next `ensureQueueIndex` rebuilds it the
+  /// stored generation still describes the previous mode. A custom generation is a
+  /// block sequence (decision 0011), so the shape itself tells which mode built
+  /// it — no extra signature read and no schema column.
+  Future<int> _usableBuildId(String scenarioId) async {
+    final dao = _queueIndexDao;
+    if (dao == null) return 0;
+    final scenario = await repo.getScenario(scenarioId);
+    final custom = scenario?.order == PlaybackOrder.custom;
+    final buildId = await dao.currentBuildId(scenarioId);
+    if (buildId == 0) return 0;
+    final index = await _loadSharedIndex(buildId);
+    if (index == null) return 0;
+    final builtAsBlocks = index.base is BlockSequenceBaseOrder;
+    if (builtAsBlocks != custom) {
+      _log.w('shared index ignored for build=$buildId: '
+          '${builtAsBlocks ? 'custom blocks' : 'ordered'} shape does not match '
+          'the ${custom ? 'custom' : 'ordered'} scenario');
+      return 0;
+    }
+    return buildId;
+  }
+
   /// Index-backed mode-1 tag view stream: the scenario index rows whose file is
   /// a member of [tagId], rebuilt as [EffectivePlaybackItem]s in anchor order.
   /// Replaces the O(N) `collectEffectiveItems(mediaKeyFilter)` walk. Returns
@@ -1640,9 +2065,7 @@ class ScenarioResolver {
     required int tagId,
     DateTime? addedAfter,
   }) async {
-    final dao = _queueIndexDao;
-    if (dao == null) return null;
-    final buildId = await dao.currentBuildId(scenarioId);
+    final buildId = await _usableBuildId(scenarioId);
     if (buildId == 0) return null;
     final source = await _rowSource(buildId: buildId, tagViewReads: true);
     if (source == null) return null;
@@ -1666,9 +2089,7 @@ class ScenarioResolver {
   /// The counts are OCCURRENCES, not distinct nodes: the v43 query is a
   /// `COUNT(*)` over the member × entry join.
   Future<Map<int, int>?> tagIntersectionCountsFor(String scenarioId) async {
-    final dao = _queueIndexDao;
-    if (dao == null) return null;
-    final buildId = await dao.currentBuildId(scenarioId);
+    final buildId = await _usableBuildId(scenarioId);
     if (buildId == 0) return null;
     final source =
         await _rowSource(buildId: buildId, tagCountReads: true);
@@ -1769,9 +2190,7 @@ class ScenarioResolver {
   /// fallback. Cached per generation (rebuilt when the index is rebuilt).
   Future<List<VmSearchGroupHit>?> searchVmGroupsIndexed(
       String scenarioId) async {
-    final dao = _queueIndexDao;
-    if (dao == null) return null;
-    final buildId = await dao.currentBuildId(scenarioId);
+    final buildId = await _usableBuildId(scenarioId);
     if (buildId == 0) return null;
     final cached = _vmSearchCache;
     if (cached != null &&
@@ -1838,9 +2257,8 @@ class ScenarioResolver {
     int? shuffleSeed,
     SortDirection? sortDirection,
   }) async {
-    final dao = _queueIndexDao;
-    if (dao == null || ordinal < 0) return null;
-    final buildId = await dao.currentBuildId(scenarioId);
+    if (ordinal < 0) return null;
+    final buildId = await _usableBuildId(scenarioId);
     if (buildId == 0) return null;
     final source = await _rowSource(buildId: buildId);
     if (source == null) return null;
@@ -2137,7 +2555,9 @@ class ScenarioResolver {
     required ScenarioSortField sortField,
     required SortDirection segmentDirection,
     required bool sourceInternalFirst,
+    required PlaybackOrder order,
   }) async {
+    final custom = order == PlaybackOrder.custom;
     final segments = <_Segment>[];
     for (final source in sources) {
       final provider = providers[source.sourceKind];
@@ -2148,7 +2568,11 @@ class ScenarioResolver {
         // `available: false` placeholder that counts into totalItems (aligned
         // with the `_ExplicitSlot` placeholder) so the queue/preview surface
         // the broken scope instead of silently hiding it.
-        segments.add(_SourcePlaceholderSegment(source));
+        segments.add(_SourcePlaceholderSegment(
+          source,
+          scenarioPlacement: custom ? source.placement : null,
+          appendAt: source.createdAt,
+        ));
         continue;
       }
       segments.add(_SourceSegment(
@@ -2159,19 +2583,62 @@ class ScenarioResolver {
         sortField: sortField,
         sortDirection: segmentDirection,
         sourceInternalFirst: sourceInternalFirst,
+        scenarioPlacement: custom ? source.placement : null,
+        appendAt: source.createdAt,
       ));
     }
     if (items.isNotEmpty) {
       // Explicit items take part in the scenario's sort like a folder source
       // does; otherwise an explicit-item queue ignores the sort menu entirely
-      // (the bug this fixes).
-      segments.add(await _ExplicitSegment.build(
-        items,
-        nodeRepo,
-        scenarioId,
-        sortField: sortField,
-        sortDirection: segmentDirection,
-      ));
+      // (the bug this fixes). In the custom order each pinned block is its own
+      // segment so the resolver can keep the head/middle/tail split.
+      if (!custom) {
+        segments.add(await _ExplicitSegment.build(
+          items,
+          nodeRepo,
+          scenarioId,
+          sortField: sortField,
+          sortDirection: segmentDirection,
+        ));
+      } else {
+        final head = <ScenarioExplicitItem>[];
+        final middle = <ScenarioExplicitItem>[];
+        final tail = <ScenarioExplicitItem>[];
+        for (final item in items) {
+          switch (item.placement) {
+            case ScenarioPlacement.head:
+              head.add(item);
+            case ScenarioPlacement.tail:
+              tail.add(item);
+            case null:
+              middle.add(item);
+          }
+        }
+        for (final (bucket, placement) in [
+          (head, ScenarioPlacement.head),
+          (middle, null),
+          (tail, ScenarioPlacement.tail),
+        ]) {
+          if (bucket.isEmpty) continue;
+          // One segment per APPEND action: the head/tail blocks order these by
+          // recency (decision 0009), while the rows inside one stay base-sorted.
+          final groups = <String, List<ScenarioExplicitItem>>{};
+          for (final item in bucket) {
+            groups.putIfAbsent(_appendGroupKey(item), () => []).add(item);
+          }
+          for (final group in groups.values) {
+            segments.add(await _ExplicitSegment.build(
+              group,
+              nodeRepo,
+              scenarioId,
+              sortField: sortField,
+              sortDirection: segmentDirection,
+              scenarioPlacement: placement,
+              appendAt: _groupAppendAt(group),
+            ));
+          }
+        }
+      }
     }
     return segments;
   }
@@ -2429,6 +2896,7 @@ class ScenarioResolver {
       sortField: sortField,
       segmentDirection: segmentDirection,
       sourceInternalFirst: sourceInternalFirst,
+      order: order,
     );
     final total = _estimateTotal(segments);
 
@@ -2488,20 +2956,17 @@ class ScenarioResolver {
     int? shuffleSeed,
     SortDirection? sortDirection,
   }) async {
-    final dao = _queueIndexDao;
-    if (dao != null) {
-      final buildId = await dao.currentBuildId(scenarioId);
-      if (buildId > 0) {
-        final indexed = await _resolveItemByOccurrenceIndexed(
-          scenarioId: scenarioId,
-          buildId: buildId,
-          occurrence: occurrence,
-          order: order,
-          shuffleSeed: shuffleSeed,
-          sortDirection: sortDirection,
-        );
-        if (indexed != null) return indexed;
-      }
+    final buildId = await _usableBuildId(scenarioId);
+    if (buildId > 0) {
+      final indexed = await _resolveItemByOccurrenceIndexed(
+        scenarioId: scenarioId,
+        buildId: buildId,
+        occurrence: occurrence,
+        order: order,
+        shuffleSeed: shuffleSeed,
+        sortDirection: sortDirection,
+      );
+      if (indexed != null) return indexed;
     }
     return _resolveItemByOccurrenceLegacy(
       scenarioId: scenarioId,
@@ -2694,35 +3159,15 @@ class ScenarioResolver {
     final segmentDirection =
         shuffled ? SortDirection.asc : effectiveDirection;
 
-    final segments = <_Segment>[];
-    for (final source in sources) {
-      final provider = providers[source.sourceKind];
-      if (provider == null) continue;
-      final count = await provider.count(source, nodeRepo);
-      if (count <= 0) {
-        // D28: same placeholder policy as [resolvePage].
-        segments.add(_SourcePlaceholderSegment(source));
-        continue;
-      }
-      segments.add(_SourceSegment(
-        source: source,
-        provider: provider,
-        count: count,
-        nodeRepo: nodeRepo,
-        sortField: sortField,
-        sortDirection: segmentDirection,
-        sourceInternalFirst: sourceInternalFirst,
-      ));
-    }
-    if (items.isNotEmpty) {
-      segments.add(await _ExplicitSegment.build(
-        items,
-        nodeRepo,
-        scenarioId,
-        sortField: sortField,
-        sortDirection: segmentDirection,
-      ));
-    }
+    final segments = await _buildSegments(
+      scenarioId: scenarioId,
+      sources: sources,
+      items: items,
+      sortField: sortField,
+      segmentDirection: segmentDirection,
+      sourceInternalFirst: sourceInternalFirst,
+      order: effectiveOrder,
+    );
 
     final exclusionSet = await _buildExclusionSet(exclusions);
     final dedup = scenario?.duplicatePolicy == DuplicatePolicy.deduplicate;
@@ -2968,6 +3413,38 @@ class _VmMaterialization {
 
 // ── Virtual index space ──
 
+/// The append action a pinned explicit row belongs to (decision 0009).
+///
+/// One append action = one block. A batch carries its `batchId`; a legacy
+/// single add does not, so the shared `created_at` second identifies it. Rows
+/// written before the column existed group under `legacy` (one block, sorted by
+/// the base comparator, exactly the pre-0009 order).
+String _appendGroupKey(ScenarioExplicitItem item) {
+  final batch = item.batchId;
+  if (batch != null && batch.isNotEmpty) return 'b:$batch';
+  final at = item.createdAt;
+  return at == null ? 'legacy' : 't:${at.millisecondsSinceEpoch ~/ 1000}';
+}
+
+/// Recency of one append block: its newest row's `created_at`.
+DateTime? _groupAppendAt(List<ScenarioExplicitItem> group) {
+  DateTime? newest;
+  for (final item in group) {
+    final at = item.createdAt;
+    if (at == null) continue;
+    if (newest == null || at.isAfter(newest)) newest = at;
+  }
+  return newest;
+}
+
+/// Orders two append blocks by recency; a missing timestamp is the oldest.
+int _compareAppendAt(DateTime? a, DateTime? b) {
+  if (a == null && b == null) return 0;
+  if (a == null) return -1;
+  if (b == null) return 1;
+  return a.compareTo(b);
+}
+
 /// The concatenated virtual index space of a scenario: [source segments...,
 /// explicit segment].
 class _VirtualSpace {
@@ -2992,6 +3469,14 @@ sealed class _Segment {
   final int count;
   const _Segment(this.count);
 
+  /// Head/tail pinning used by the custom order; null = ordinary middle.
+  ScenarioPlacement? get scenarioPlacement => null;
+
+  /// When this block's append action landed (the custom head/tail ordering key,
+  /// decision 0009). Null = no recency (the row predates the column), read as
+  /// the oldest possible block.
+  DateTime? get appendAt => null;
+
   Future<EffectivePlaybackItem?> resolve(int localIndex);
 }
 
@@ -3002,6 +3487,14 @@ class _SourceSegment extends _Segment {
   final SortDirection sortDirection;
   final bool sourceInternalFirst;
   final MediaNodeRepository nodeRepo;
+
+  /// Head/tail pinning used by the custom order; null = ordinary middle.
+  @override
+  final ScenarioPlacement? scenarioPlacement;
+
+  /// The source's append time (custom block order, decision 0009).
+  @override
+  final DateTime? appendAt;
 
   /// Window size and per-window LRU depth. A shuffled full walk jumps between
   /// pseudo-random offsets; retaining a few windows (instead of one) keeps
@@ -3029,6 +3522,8 @@ class _SourceSegment extends _Segment {
     required this.sourceInternalFirst,
     required this.nodeRepo,
     required int count,
+    this.scenarioPlacement,
+    this.appendAt,
   }) : super(count);
 
   /// Pulls the entire segment into memory in one sequential sweep so a full
@@ -3112,7 +3607,17 @@ class _SourceSegment extends _Segment {
 class _SourcePlaceholderSegment extends _Segment {
   final ScenarioSource source;
 
-  _SourcePlaceholderSegment(this.source) : super(1);
+  @override
+  final ScenarioPlacement? scenarioPlacement;
+
+  @override
+  final DateTime? appendAt;
+
+  _SourcePlaceholderSegment(
+    this.source, {
+    this.scenarioPlacement,
+    this.appendAt,
+  }) : super(1);
 
   @override
   Future<EffectivePlaybackItem?> resolve(int localIndex) async {
@@ -3149,7 +3654,18 @@ class _SourcePlaceholderSegment extends _Segment {
 class _ExplicitSegment extends _Segment {
   final List<_ExplicitSlot> slots;
 
-  _ExplicitSegment({required this.slots}) : super(slots.length);
+  @override
+  final ScenarioPlacement? scenarioPlacement;
+
+  /// The append action this batch belongs to (custom block order, 0009).
+  @override
+  final DateTime? appendAt;
+
+  _ExplicitSegment({
+    required this.slots,
+    this.scenarioPlacement,
+    this.appendAt,
+  }) : super(slots.length);
 
   static Future<_ExplicitSegment> build(
     List<ScenarioExplicitItem> items,
@@ -3157,6 +3673,8 @@ class _ExplicitSegment extends _Segment {
     String scenarioId, {
     required ScenarioSortField sortField,
     required SortDirection sortDirection,
+    ScenarioPlacement? scenarioPlacement,
+    DateTime? appendAt,
   }) async {
     final slots = <_ExplicitSlot>[];
     for (final item in items) {
@@ -3168,7 +3686,11 @@ class _ExplicitSegment extends _Segment {
     // axes, direction on the primary only, ascending name→path tail) so an
     // explicit queue pages in the same order a folder source would.
     slots.sort((a, b) => _compareSlots(a, b, sortField, sortDirection));
-    return _ExplicitSegment(slots: slots);
+    return _ExplicitSegment(
+      slots: slots,
+      scenarioPlacement: scenarioPlacement,
+      appendAt: appendAt,
+    );
   }
 
   /// DAO-parity comparator (see `MediaNodesDao._nullsLastTerms` /
@@ -3549,11 +4071,31 @@ class _SharedOrderScope {
 /// [real] is the globally sorted media (sources + explicit files); [placeholders]
 /// are the rows with no node (empty/missing source, vanished explicit file),
 /// kept in segment order and appended after [real].
+///
+/// [blocks] is non-null only for the custom order: the same [real] rows split
+/// into their append blocks, in order (decision 0011). The persisted index uses
+/// it to store the queue as a block sequence instead of one global merge.
 class _BaseCollection {
-  const _BaseCollection({required this.real, required this.placeholders});
+  const _BaseCollection({
+    required this.real,
+    required this.placeholders,
+    this.blocks,
+  });
 
   final List<EffectivePlaybackItem> real;
   final List<EffectivePlaybackItem> placeholders;
+  final List<_BaseBlock>? blocks;
+}
+
+/// One append block of a custom queue: the segment it came from plus its rows in
+/// block order (decision 0011).
+class _BaseBlock {
+  const _BaseBlock(this.segment, this.items);
+
+  /// The segment this block came from, or null for the ordinary middle (a
+  /// global interleave of several segments stored as one merged block).
+  final _Segment? segment;
+  final List<EffectivePlaybackItem> items;
 }
 
 /// A decoded shared-order index: the base order plus the visible-row overlay.

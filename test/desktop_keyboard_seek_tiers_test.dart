@@ -12,6 +12,15 @@ void main() {
     });
   });
 
+  group('kFineSeekSeconds', () {
+    test('is a fixed 1 second, independent of the configured base step', () {
+      // LosslessCut parity: Alt+left/right is a one-second fine step; it must
+      // stay 1s even when the user raises the shared base step.
+      expect(kFineSeekSeconds, 1);
+      expect(kFineSeekSeconds, lessThan(seekTierSeconds(2, SeekTier.small)));
+    });
+  });
+
   group('seekTierSeconds', () {
     test('default base 5 maps to 5/15/30/60', () {
       expect(seekTierSeconds(5, SeekTier.small), 5);

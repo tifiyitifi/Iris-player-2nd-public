@@ -1,6 +1,7 @@
 package nini22p.iris
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
@@ -132,6 +133,36 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (_: Exception) {
                         result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // ── iris/orientation (gravity-following window orientation) ──
+        //
+        // Backs `AppOrientationApplier` (lib/features/gravity_orientation/).
+        // Flutter maps two-element orientation lists to USER_*, which honour
+        // the system rotation lock; the gravity switch needs SENSOR_* so both
+        // landscape/portrait directions stay reachable. Best effort: a failed
+        // assignment keeps the current orientation instead of failing playback.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "iris/orientation"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setSensorMode" -> {
+                    val requested = when (call.arguments as? String) {
+                        "fullSensor" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                        "sensorLandscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        "sensorPortrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    try {
+                        requestedOrientation = requested
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("orientation_failed", e.message, null)
                     }
                 }
                 else -> result.notImplemented()

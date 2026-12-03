@@ -2016,9 +2016,13 @@ void main() {
       expect((await provider.next())?.path, 'A/e105.mp4');
     });
 
-    test('applyQueueGenerationRule records original and exits shuffle',
+    test('applyQueueGenerationRule records original and exits shuffle (keep-order off)',
         () async {
       final scenario = await DbModule.scenarioRepo.createScenario(name: 'Gen');
+      // The v55 default is ON; this pins the legacy capture path.
+      await DbModule.scenarioRepo.updateScenario(
+        scenario.copyWith(keepQueueOrder: false),
+      );
       await store.setActiveScenario(scenario.id);
       await store.toggleShuffle();
       await store.applyQueueGenerationRule(
@@ -2032,6 +2036,28 @@ void main() {
       expect(updated.originalSortField, ScenarioSortField.sizeInBytes);
       expect(updated.order, PlaybackOrder.sequential);
       expect(store.state.activeScenarioShuffled, isFalse);
+    });
+
+    test('applyQueueGenerationRule keeps the order while keep-order is ON',
+        () async {
+      final scenario = await DbModule.scenarioRepo.createScenario(name: 'Lock');
+      // Default ON.
+      expect((await DbModule.scenarioRepo.getScenario(scenario.id))!
+          .keepQueueOrder, isTrue);
+      await store.setActiveScenario(scenario.id);
+      await store.setSort(ScenarioSortField.durationMs, SortDirection.desc);
+      await store.bumpPlaybackVersion();
+      await store.applyQueueGenerationRule(
+        sortField: ScenarioSortField.sizeInBytes,
+        sortDirection: SortDirection.asc,
+      );
+
+      final updated = await DbModule.scenarioRepo.getScenario(scenario.id);
+      expect(updated!.sortField, ScenarioSortField.durationMs);
+      expect(updated.sortDirection, SortDirection.desc);
+      expect(updated.order, PlaybackOrder.sequential);
+      // "Original" still learns the newest batch's rule.
+      expect(updated.originalSortField, ScenarioSortField.sizeInBytes);
     });
 
     test(
@@ -2117,6 +2143,55 @@ void main() {
           store.state.scenarios.firstWhere((c) => c.id == scenario.id);
       expect(mirrored.sortField, ScenarioSortField.sizeInBytes);
       expect(mirrored.sortDirection, SortDirection.desc);
+    });
+
+    test('setCustomOrder keeps the field as the base and leaves shuffle',
+        () async {
+      final scenario = await DbModule.scenarioRepo.createScenario(name: 'C');
+      await store.setActiveScenario(scenario.id);
+      await store.setSort(ScenarioSortField.durationMs, SortDirection.desc);
+      await store.toggleShuffle();
+      expect(store.state.activeScenarioShuffled, isTrue);
+
+      await store.setCustomOrder();
+
+      final updated = await DbModule.scenarioRepo.getScenario(scenario.id);
+      expect(updated!.order, PlaybackOrder.custom);
+      expect(updated.sortField, ScenarioSortField.durationMs);
+      // Leaving shuffle normalises the base direction to asc.
+      expect(updated.sortDirection, SortDirection.asc);
+      expect(store.state.activeScenarioShuffled, isFalse);
+      expect((await DbModule.scenarioRepo.getState(scenario.id))!.shuffleSeed,
+          isNull);
+    });
+
+    test('choosing a concrete field exits the custom order', () async {
+      final scenario = await DbModule.scenarioRepo.createScenario(name: 'C');
+      await store.setActiveScenario(scenario.id);
+      await store.setCustomOrder();
+      expect((await DbModule.scenarioRepo.getScenario(scenario.id))!.order,
+          PlaybackOrder.custom);
+
+      await store.setSort(ScenarioSortField.sizeInBytes, SortDirection.desc);
+
+      final updated = await DbModule.scenarioRepo.getScenario(scenario.id);
+      expect(updated!.order, PlaybackOrder.sequential);
+      expect(updated.sortField, ScenarioSortField.sizeInBytes);
+    });
+
+    test('setKeepQueueOrder toggles the default-on switch', () async {
+      final scenario = await DbModule.scenarioRepo.createScenario(name: 'K');
+      await store.setActiveScenario(scenario.id);
+      expect((await store.getScenario(scenario.id))!.keepQueueOrder, isTrue);
+
+      await store.setKeepQueueOrder(false);
+      expect((await store.getScenario(scenario.id))!.keepQueueOrder, isFalse);
+      expect(
+        store.state.scenarios
+            .firstWhere((c) => c.id == scenario.id)
+            .keepQueueOrder,
+        isFalse,
+      );
     });
 
     test('setSourceInternalFirst persists and refreshes the mirror', () async {

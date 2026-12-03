@@ -58,7 +58,7 @@ void main() {
         case 1:
           return 'EP${i.toString().padLeft(4, '0')}.mkv';
         case 2:
-          return '进击的巨人 第$i集.mkv';
+          return '示例剧集 第$i集.mkv';
         case 3:
           return 'clip$i.mkv';
         case 4:

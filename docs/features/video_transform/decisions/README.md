@@ -13,3 +13,4 @@ line. Decision numbers are never reused.
 | [0006](0006-entry-in-the-more-menu.md) | The entry lives in the More menu | accepted |
 | [0007](0007-per-item-reset.md) | Reset one control at a time | accepted |
 | [0008](0008-media-tracker-on-the-store.md) | The media tracker lives on the store | accepted |
+| [0009](0009-gravity-switch-in-the-panel.md) | A global gravity switch lives in the panel | accepted |

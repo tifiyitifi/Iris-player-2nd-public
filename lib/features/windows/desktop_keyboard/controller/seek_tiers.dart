@@ -21,6 +21,14 @@ const List<int> kSeekTierMultipliers = <int>[1, 3, 6, 12];
 /// future base-range widening from producing unbounded jumps.
 const int kMaxSeekTierSeconds = 3600;
 
+/// Fixed one-second FINE step (desktop Alt+←/→), independent of the base step.
+///
+/// LosslessCut's patch binds Alt+arrows to a one-second seek while the bare
+/// arrows walk keyframes. IRIS mirrors the split: the four tiers below stay
+/// tied to the user's base, while this floor is always one second so a held
+/// Alt+arrow is a true fine adjust even when the base is raised.
+const int kFineSeekSeconds = 1;
+
 /// Whole-second jump for [tier] at the given base step.
 ///
 /// Defensive clamp mirrors `AppStore.updateSeekStepSeconds` bounds; the result

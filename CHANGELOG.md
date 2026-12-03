@@ -1,3 +1,31 @@
+## v2.1.3
+
+### Changelog
+
+1. Gravity orientation: a new app-wide switch (default ON) follows the gravity sensor so the picture stays upright even with system rotation locked; it changes window orientation, not the picture, and lives in Settings -> Play and the player's picture adjustment panel
+2. Speed: the phone's transient (top) and regular (bottom) rates are now independent, so a transient hold no longer overwrites the regular restore memory; the dual-axis wheel becomes two stacked bars, and an off-grid preset rate hides the selector until the first real step
+3. Queue order on override: playing a new folder, selection or dropped batch no longer rewrites the queue's chosen sort or shuffle (default ON); "Original" still learns the newest source-view sort, and the switch is per scenario
+4. Head and tail appends: the desktop append strip is split 35/30/35 for head, merge and tail; each append action becomes one block with the base sort kept inside it, a Virtual Media merged row sorts by its totals only within its block, a middle drop unpins a row, and a drop that changes nothing says so
+5. Custom queue: a custom order is stored as append blocks and paging no longer walks the whole stream; the data is published atomically, and a drop in an append band jumps once to the page the batch landed on while other refreshes keep the viewport
+6. UNC shares: rows on a UNC share open with the share head restored, so playback no longer fails with an "Invalid argument" error
+7. Seek and Sub Audio steps: exact Alt+Left/Right steps keep accumulating across a rewind, a direction reversal re-anchors, the Sub Audio step OSD target survives the burst timeout, and tail exact targets persist on both backends; Alt+arrow exact stepping is registered for the desktop keyboard
+8. Player: dual-axis speed sessions drive only their assigned axis and keep an off-grid anchor until the first real step; one append batch id is stamped per head/tail drop and survives settings transfer; v54 -> v55 migration is covered by a real-database test
+9. Tooling: an ABI-matched build-and-install script, a dev disk-space cleanup helper, and a parameterized release publisher that dry-runs without fetching and only fast-forwards the public branch
+10. Privacy and tests: real media titles in fixtures are replaced with neutral stand-ins, and the local privacy gate now rejects flagged file-name patterns in every file, tests included
+
+### 更新日志
+
+1. 重力方向：新增全局开关（默认开启），跟随重力传感器让画面保持直立，即使系统锁定旋转也能用；它改变窗口方向而不是画面，入口在“设置 → 播放”和播放器“画面调整”面板
+2. 倍速：手机端的瞬时（顶部）与常规（底部）倍速互相独立，瞬时按住不再覆盖常规倍速的恢复记忆；双轴转轮改为两条上下排列的调节条，预设速率不在网格上时隐藏选择器直到第一次真实步进
+3. 覆盖时的队列顺序：播放新文件夹、选区或拖入批次不再改写队列已选好的排序或乱序（默认开启）；“原始”仍会学习最新的来源视图排序，开关按场景生效
+4. 头部与尾部追加：桌面追加条按 35/30/35 分为队首、合并、队尾；每次追加成为一个块，块内保持基础排序；Virtual Media 合并行只在所属块内按总量排序；中间区拖放解除固定；没有改变内容的拖放会明确说明
+5. 自定义队列：自定义顺序按追加块存储，翻页不再遍历整个流；数据一次性原子发布；追加区拖放只跳一次到批次落地的页面，其他刷新保持当前视口
+6. UNC 共享：UNC 共享行用恢复后的共享头打开，播放不再报“Invalid argument”
+7. 跳转与副音步进：精确 Alt+左/右 步进在倒回后继续累加，方向反转会重新锚定；副音步进的 OSD 目标能越过 burst 超时；两个后端的尾部精确目标都会持久化；桌面键盘新增 Alt+方向键精确步进
+8. 播放器：双轴倍速会话只驱动被分配的轴，并在第一次真实步进前保持离网格锚点；每次头/尾拖放标记一个追加批次 id 并在设置迁移中保留；v54 → v55 迁移有真实数据库测试
+9. 工具：新增按 ABI 匹配的构建安装脚本、开发磁盘清理助手，以及参数化发布脚本（预演不 fetch，只快进公开分支）
+10. 隐私与测试：测试夹具中的真实媒体标题替换为中性占位名；本地隐私门禁现在会在所有文件（包括测试）中拒绝标记的文件名类型
+
 ## v2.1.2
 
 ### Changelog

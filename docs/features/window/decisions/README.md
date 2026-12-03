@@ -8,3 +8,4 @@ line. Decision numbers are never reused.
 | [0001](0001-picture-fullscreen-queue-is-transient.md) | The picture-fullscreen queue is transient | accepted |
 | [0002](0002-one-visibility-seam.md) | One visibility seam writes both overlay flags | accepted |
 | [0003](0003-picture-tap-is-the-click-outside.md) | The picture tap is the "click outside" | accepted |
+| [0004](0004-exact-desktop-step.md) | Desktop keyboard exact stepping belongs to the window feature | accepted |

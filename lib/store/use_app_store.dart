@@ -188,6 +188,23 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
     await _persist(state);
   }
 
+  /// Applies a transient speed live, WITHOUT touching `rateBeforeReset` and
+  /// WITHOUT persisting. The backends read `rate`, so both fields move together
+  /// and the fingerprint follows the finger; one flush on release persists the
+  /// final value (ADR 0002).
+  void updateTransientSpeedLive(double value) {
+    set(state.copyWith(rate: value, transientRate: value));
+  }
+
+  /// Applies [value] as the current rate without rewriting the regular restore
+  /// memory. Used by the ring dial corner (including its transient fallback)
+  /// and by transient release (ADR 0001, ADR 0002).
+  Future<void> setRateWithoutResetMemory(double value) async {
+    areaKeyLog.i('rate without reset memory: $value');
+    set(state.copyWith(rate: value));
+    await _persist(state);
+  }
+
   /// Whether [updateRateLive] changed the rate without persisting it.
   bool _rateDirty = false;
 
@@ -740,6 +757,16 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
   Future<void> toggleReuseLastRotateOrientation() async {
     set(state.copyWith(reuseLastOrientation: !state.reuseLastOrientation));
     _persist(state);
+  }
+
+  /// Persisted gravity-orientation switch.
+  ///
+  /// ON upgrades the runtime axis to the Android sensor modes, so a system
+  /// rotation lock no longer hides the second landscape/portrait direction.
+  Future<void> updateFollowGravityOrientation(bool value) async {
+    if (state.followGravityOrientation == value) return;
+    set(state.copyWith(followGravityOrientation: value));
+    await _persist(state);
   }
 
   /// Writes the legacy circle placement directly.

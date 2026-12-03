@@ -12,12 +12,17 @@
   Usage:
     pwsh scripts/check-apk-install.ps1 [path/to.apk]
     pwsh scripts/check-apk-install.ps1 -ApkPath build/app/outputs/flutter-apk/app-tifi7-debug.apk
-  Exit 0 = safe, 1 = blocked (or adb not available but APK parsed).
+    pwsh scripts/check-apk-install.ps1 -ApkPath <apk> -AppId <packageId> -Serial <device>
+    pwsh scripts/check-apk-install.ps1 -SelfTest
+  Pass -Serial whenever several devices are connected; otherwise the installed
+  probe cannot read the target and the guard must not claim a safe install.
+  Exit 0 = safe, 1 = blocked / probe could not run (fail closed).
 
   Notes:
-    - Reads pending versionCode via: aapt dump badging (preferred) -> file-name fallback
-      (arm64=+2000, armeabi-v7a/x86_64=+1000 heuristic per AGENTS.md:469)
-      -> version.properties base fallback
+    - Reads pending versionCode via: aapt dump badging (preferred; SDK from
+      ANDROID_HOME / ANDROID_SDK_ROOT / android/local.properties sdk.dir)
+      -> file-name fallback (arm64=+2000, armeabi-v7a/x86_64=+1000 per
+      AGENTS.md:469) -> version.properties base fallback
     - Reads installed versionCode via: adb shell dumpsys package <appId>
       (queries both iris and iris.tifi7 flavors)
     - Never modifies files. Pure read/inspect.
@@ -28,11 +33,55 @@ param(
   [string]$ApkPath = "build/app/outputs/flutter-apk/app-tifi7-debug.apk",
 
   [string]$AppId = "",
-  [int]$ExcessiveThreshold = 600
+
+  # Target device for the installed-version probe. Required when more than one
+  # device is connected: without it every `adb shell` call fails and the guard
+  # would report "fresh install -> safe" without reading anything.
+  [string]$Serial = "",
+
+  [int]$ExcessiveThreshold = 600,
+
+  [switch]$SelfTest
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# A backtick-escaped '*' is a LITERAL wildcard in a -like pattern; a bare
+# command name must never take the glob branch.
+$AaptGlobPattern = '*`**'
+
+function Invoke-Adb([string[]]$argv) {
+  if ($Serial) { & adb -s $Serial @argv } else { & adb @argv }
+}
+
+# Distinguishes "the device has no iris package" (a safe fresh install) from
+# "the probe could not run" (no adb / no ready device / wrong Serial). The
+# guard must fail closed on the latter, never print "fresh install -> safe".
+function Test-AdbReady {
+  if (-not (Get-Command adb -ErrorAction SilentlyContinue)) { return $false }
+  try {
+    $state = (Invoke-Adb @('get-state') 2>$null) -join ''
+    return ($state.Trim() -eq 'device')
+  } catch { return $false }
+}
+
+function Get-SdkRoot {
+  if ($env:ANDROID_HOME) { return $env:ANDROID_HOME }
+  if ($env:ANDROID_SDK_ROOT) { return $env:ANDROID_SDK_ROOT }
+  # Gradle writes the real SDK location here on machines with no Android env
+  # vars; without this probe the guard silently falls back to a filename guess.
+  $p = "android/local.properties"
+  if (Test-Path -LiteralPath $p) {
+    foreach ($line in Get-Content -LiteralPath $p) {
+      if ($line -match '^\s*sdk\.dir\s*=\s*(.+?)\s*$') {
+        $dir = $Matches[1].Trim().Trim('"').Replace('\\', '\').Replace('\:', ':')
+        if (Test-Path -LiteralPath $dir) { return $dir }
+      }
+    }
+  }
+  return $null
+}
 
 function Read-VersionPropertiesBase {
   $p = "android/version.properties"
@@ -47,15 +96,21 @@ function Read-VersionPropertiesBase {
 function Get-PendingVersionCode {
   param([string]$Path)
   # 1) aapt dump badging (most accurate)
-  $aaptCandidates = @(
-    "$env:ANDROID_HOME\build-tools\*\aapt.exe",
-    "$env:ANDROID_SDK_ROOT\build-tools\*\aapt.exe",
-    "aapt"
-  )
+  $roots = @()
+  $sdk = Get-SdkRoot
+  foreach ($root in @($sdk, $env:ANDROID_HOME, $env:ANDROID_SDK_ROOT)) {
+    if ($root -and $roots -notcontains $root) { $roots += $root }
+  }
+  $aaptCandidates = @()
+  foreach ($root in $roots) { $aaptCandidates += (Join-Path $root 'build-tools\*\aapt.exe') }
+  $aaptCandidates += 'aapt'
+  $script:PendingSource = 'estimate'
   foreach ($pat in $aaptCandidates) {
     try {
       $aapt = $null
-      if ($pat -like "*`**`*") {
+      # Only the build-tools glob takes this branch; the bare `aapt` name
+      # still reaches Get-Command (see the -SelfTest assertions).
+      if ($pat -like $AaptGlobPattern) {
         $hits = Get-ChildItem -Path $pat -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
         if ($hits) { $aapt = $hits.FullName }
       } elseif (Get-Command $pat -ErrorAction SilentlyContinue) {
@@ -64,6 +119,7 @@ function Get-PendingVersionCode {
       if (-not $aapt -or -not (Test-Path -LiteralPath $Path)) { continue }
       $out = & $aapt dump badging $Path 2>$null | Select-String "versionCode"
       if ($out -and $out.ToString() -match "versionCode='(\d+)'") {
+        $script:PendingSource = 'aapt'
         return [int]$Matches[1]
       }
     } catch { continue }
@@ -83,10 +139,10 @@ function Get-InstalledVersionCode {
   param([string]$AppIdHint)
   $ids = @()
   if ($AppIdHint) { $ids += $AppIdHint }
-  $ids += @("iris.tifi7", "iris", "com.example.iris")
+  $ids += @("nini22p.iris.tifi7", "nini22p.iris", "iris.tifi7", "iris", "com.example.iris")
   # also probe via adb shell pm list packages
   try {
-    $list = & adb shell pm list packages 2>$null
+    $list = Invoke-Adb @('shell', 'pm', 'list', 'packages') 2>$null
     foreach ($line in $list) {
       if ($line -match "package:(.*iris.*)") {
         $pkg = $Matches[1].Trim()
@@ -97,7 +153,7 @@ function Get-InstalledVersionCode {
 
   foreach ($id in $ids) {
     try {
-      $out = & adb shell dumpsys package $id 2>$null
+      $out = Invoke-Adb @('shell', 'dumpsys', 'package', $id) 2>$null
       foreach ($line in $out) {
         if ($line -match 'versionCode=(\d+)') { return @{ appId = $id; versionCode = [int]$Matches[1] } }
       }
@@ -106,16 +162,46 @@ function Get-InstalledVersionCode {
   return $null
 }
 
+if ($SelfTest) {
+  $script:failures = 0
+  function Assert([bool]$Ok, [string]$What) {
+    if ($Ok) { Write-Host "[PASS] $What" }
+    else { Write-Host "[FAIL] $What"; $script:failures++ }
+  }
+  Assert (-not ('aapt' -like $AaptGlobPattern)) `
+    'bare aapt is not treated as a build-tools glob'
+  Assert ('C:\work\build-tools\*\aapt.exe' -like $AaptGlobPattern) `
+    'build-tools glob is recognised'
+  $savedHome = $env:ANDROID_HOME
+  $savedRoot = $env:ANDROID_SDK_ROOT
+  $env:ANDROID_HOME = ''
+  $env:ANDROID_SDK_ROOT = ''
+  Assert ($null -ne (Get-SdkRoot)) 'sdk.dir resolves from android/local.properties'
+  $env:ANDROID_HOME = $savedHome
+  $env:ANDROID_SDK_ROOT = $savedRoot
+  if ($script:failures -gt 0) { exit 1 }
+  Write-Host '[self-test] all 3 case(s) passed'
+  exit 0
+}
+
 $pending = Get-PendingVersionCode -Path $ApkPath
 if ($null -eq $pending) {
-  Write-Warning "[check-apk-install] cannot determine pending versionCode (apk not found or no aapt). apk=$ApkPath"
+  Write-Warning "[check-apk-install] BLOCKED: cannot determine pending versionCode (apk not found or no aapt). apk=$ApkPath"
   Write-Host "[check-apk-install] tip: build first with: flutter build apk --debug --flavor tifi7  (universal, see AGENTS.md:474)"
-  exit 0
+  exit 1
+}
+if ($script:PendingSource -ne 'aapt') {
+  Write-Warning "[check-apk-install] aapt unavailable: pending versionCode=$pending is ESTIMATED from the APK name + android/version.properties, not read from the APK."
 }
 
 $installed = Get-InstalledVersionCode -AppIdHint $AppId
 if ($null -eq $installed) {
-  Write-Host "[check-apk-install] no installed iris package found (fresh install). pending=$pending apk=$ApkPath -> safe."
+  if (-not (Test-AdbReady)) {
+    Write-Warning "[check-apk-install] BLOCKED: cannot read the installed version (adb unavailable, no ready device, or several devices without -Serial)."
+    Write-Host "[check-apk-install] run 'adb devices' and pass -Serial for the target."
+    exit 1
+  }
+  Write-Host "[check-apk-install] no installed iris package found on the ready device (fresh install). pending=$pending apk=$ApkPath -> safe."
   exit 0
 }
 

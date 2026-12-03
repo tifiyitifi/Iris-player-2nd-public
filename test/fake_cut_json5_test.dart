@@ -8,24 +8,24 @@ void main() {
 {
   // a comment
   version: 2,
-  mediaFileName: '与室友的真心話.mp4',
+  mediaFileName: 'sample.mp4',
   cutSegments: [
     { start: 8.033, end: 44.978744, name: '', selected: true, },
     /* block comment */
-    { start: 60.359165, end: 83.43333333333334, name: '片段 2' },
+    { start: 60.359165, end: 83.43333333333334, name: 'cut 2' },
   ],
 }
 ''');
       expect(value, isA<Map<String, Object?>>());
       final map = value! as Map<String, Object?>;
       expect(map['version'], 2);
-      expect(map['mediaFileName'], '与室友的真心話.mp4');
+      expect(map['mediaFileName'], 'sample.mp4');
       final segments = map['cutSegments']! as List<Object?>;
       expect(segments, hasLength(2));
       final first = segments.first! as Map<String, Object?>;
       expect(first['start'], 8.033);
       expect(first['selected'], true);
-      expect((segments.last! as Map<String, Object?>)['name'], '片段 2');
+      expect((segments.last! as Map<String, Object?>)['name'], 'cut 2');
     });
 
     test('accepts double quotes, escapes, plus signs and hex', () {

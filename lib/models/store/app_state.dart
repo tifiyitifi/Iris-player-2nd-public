@@ -641,7 +641,7 @@ abstract class AppState with _$AppState {
     /// Hard-clamped to 10–90; persisted ONLY as a `playback.dropAppendPercent`
     /// Drift row (JsonKey-excluded). The drop path exists only in the metadata
     /// era, so gate-OFF runs never read it.
-    @Default(30)
+    @Default(35)
     @JsonKey(includeToJson: false, includeFromJson: false)
     double dropAppendZonePercent,
 
@@ -709,6 +709,14 @@ abstract class AppState with _$AppState {
 
     /// Whether reuse last play runtime orientation .
     @Default(false) bool reuseLastOrientation,
+
+    /// Follow the gravity sensor instead of the system rotation lock.
+    ///
+    /// ON upgrades [runtimeOrientation] to the Android `SENSOR_*` variants, so
+    /// both landscape (and both portrait) directions stay reachable even when
+    /// the user locked the system rotation. OFF keeps the legacy `USER_*`
+    /// behaviour. See `docs/features/gravity_orientation/`.
+    @Default(true) bool followGravityOrientation,
 
     /// Which gesture engine to use
     @Default(GestureMode.classic) GestureMode gestureMode,

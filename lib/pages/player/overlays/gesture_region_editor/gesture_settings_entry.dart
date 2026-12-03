@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:iris/features/gravity_orientation/domain/app_orientation_request.dart';
+import 'package:iris/features/gravity_orientation/services/app_orientation_applier.dart';
 import 'package:iris/models/store/gesture/gesture_region_layout.dart';
 import 'package:iris/models/store/gesture_region.dart';
 import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_editor_models.dart';
@@ -27,22 +30,30 @@ String _profileToKey(GestureProfile profile, bool isLandscape) {
   };
 }
 
-Future<void> _pushEditor({
+@visibleForTesting
+Future<void> pushGestureRegionEditor({
   required BuildContext context,
   required NavigatorState navigator,
   required String profileKey,
   required GestureIntent intent,
   required AppStore appStore,
   required bool shouldForceLandscape,
+  bool? sensorAvailableOverride,
 }) async {
   final layout = appStore.state.gestureLayoutProfiles[profileKey]?[intent] ??
       defaultGestureLayoutProfiles[profileKey]![intent]!;
   final lines = LayoutTopology.computeEditableLines(layout);
+  // The editor's landscape window goes through the one orientation writer.
+  // Writing SystemChrome here would clobber the sensor mode the gravity switch
+  // installed (and the user's portrait/landscape lock) until the next change.
+  final bool sensorAvailable = sensorAvailableOverride ?? Platform.isAndroid;
   if (shouldForceLandscape) {
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    await AppOrientationApplier.apply(gestureEditorOrientationRequest(
+      forceLandscape: true,
+      runtime: appStore.state.runtimeOrientation,
+      followGravity: appStore.state.followGravityOrientation,
+      sensorAvailable: sensorAvailable,
+    ));
   }
   try {
     await navigator.push(
@@ -72,7 +83,12 @@ Future<void> _pushEditor({
     );
   } finally {
     if (shouldForceLandscape) {
-      await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      await AppOrientationApplier.apply(gestureEditorOrientationRequest(
+        forceLandscape: false,
+        runtime: appStore.state.runtimeOrientation,
+        followGravity: appStore.state.followGravityOrientation,
+        sensorAvailable: sensorAvailable,
+      ));
     }
   }
 }
@@ -94,7 +110,7 @@ Future<void> openGestureRegionSettings(BuildContext context) async {
     context,
     isLandscape: isLandscape,
   );
-  if (!navigator.mounted || selection == null) return;
+  if (!context.mounted || !navigator.mounted || selection == null) return;
 
   final profileKey = _profileToKey(selection.profile, isLandscape);
 
@@ -109,7 +125,7 @@ Future<void> openGestureRegionSettings(BuildContext context) async {
       profileKey == kLayoutRegionRightSide || profileKey == kLayoutRegionLeftSide;
   final bool shouldForceLandscape = needsLandscape && !isLandscape;
 
-  await _pushEditor(
+  await pushGestureRegionEditor(
     context: context,
     navigator: navigator,
     profileKey: profileKey,
@@ -141,7 +157,7 @@ Future<void> openGestureRegionEditorDirectly(
   final bool needsLandscape =
       profileKey == kLayoutRegionRightSide || profileKey == kLayoutRegionLeftSide;
   final bool shouldForceLandscape = needsLandscape && !isLandscape;
-  await _pushEditor(
+  await pushGestureRegionEditor(
     context: context,
     navigator: navigator,
     profileKey: profileKey,

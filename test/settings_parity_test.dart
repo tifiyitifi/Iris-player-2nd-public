@@ -219,6 +219,7 @@ void main() {
         // group + 副音 group), android-only.
         'app.portraitPlaybackAlign',
         'app.preferredOrientation',
+        'app.followGravityOrientation',
         'app.reuseLastOrientation',
         'gesture.unifiedEntry',
         'virtualmedia.managerEntry',

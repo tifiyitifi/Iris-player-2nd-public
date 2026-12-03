@@ -292,7 +292,7 @@ abstract final class AppSettingsContribution {
       valueType: SettingValueType.double,
       clampMin: 10,
       clampMax: 90,
-      defaultValue: '30.0',
+      defaultValue: '35.0',
       widgetKind: SettingWidgetKind.custom,
       editorKey: 'drop_append_zone',
       titleKey: 'drop_append_zone_percent',
@@ -431,6 +431,21 @@ abstract final class AppSettingsContribution {
       iconKey: 'screen_orientation',
       platforms: ['android'],
       sortOrder: 48,
+    ),
+    // Android sensor modes: ON keeps the picture upright in both landscape
+    // directions even when the system rotation lock is on. The same persisted
+    // flag is offered inside the player's picture-adjustment panel.
+    SettingDef(
+      key: 'app.followGravityOrientation',
+      section: SettingsSection.play,
+      valueType: SettingValueType.bool,
+      defaultValue: 'true', // == AppState @Default; parity test locks it
+      widgetKind: SettingWidgetKind.toggle,
+      titleKey: 'follow_gravity_orientation',
+      subtitleKey: 'follow_gravity_orientation_desc',
+      iconKey: 'follow_gravity_orientation',
+      platforms: ['android'],
+      sortOrder: 49,
     ),
     SettingDef(
       key: 'app.reuseLastOrientation',

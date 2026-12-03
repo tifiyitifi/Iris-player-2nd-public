@@ -389,6 +389,31 @@ void main() {
     await tester.pump();
     expect(useAppStore().state.rate, 1.0);
 
+    // ── Phase 11b: the corner follows the REGULAR rate, not the transient ──
+    // A custom regular speed wins over the transient fallback (ADR 0001).
+    await useAppStore().updateRate(1.5);
+    await useAppStore().setRateWithoutResetMemory(1.0);
+    await tester.pump();
+    final TestGesture hold2 =
+        await tester.startGesture(origin + const Offset(220, 20));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Speed 1.5×'), findsOneWidget,
+        reason: 'the hint describes the toggle target, not the current rate');
+    await hold2.up();
+    await tester.pump();
+    await _tap(tester, origin + const Offset(220, 20));
+    await tester.pump();
+    expect(useAppStore().state.rate, 1.5,
+        reason: 'the remembered regular speed is restored');
+    expect(useAppStore().state.rateBeforeReset, 1.5,
+        reason: 'a corner tap must never rewrite the regular Z memory');
+    await _tap(tester, origin + const Offset(220, 20));
+    await tester.pump();
+    expect(useAppStore().state.rate, 1.0,
+        reason: 'a second tap returns to 1x');
+    expect(useAppStore().state.rateBeforeReset, 1.5,
+        reason: 'returning to 1x must not clear the regular Z memory');
+
     // ── Phase 12: center typography — current reads 1px larger than total ──
     final Text cur = tester.widget<Text>(find.text('00:00'));
     final Text tot =

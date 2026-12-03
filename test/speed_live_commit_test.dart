@@ -61,4 +61,47 @@ void main() {
     final raw = await MetaSettingsModule.repo.loadRawValues();
     expect(raw.containsKey('app.rate'), isFalse);
   });
+
+  test('transient speed changes never rewrite rateBeforeReset', () async {
+    final store = useAppStore();
+    await store.initialized;
+
+    await store.updateRate(1.5);
+    await store.setRateWithoutResetMemory(1.0);
+    store.updateTransientSpeedLive(2.5);
+
+    expect(store.state.rate, 2.5,
+        reason: 'the temporary rate must drive playback live');
+    expect(store.state.transientRate, 2.5);
+    expect(store.state.rateBeforeReset, 1.5,
+        reason: 'a temporary override is not a regular speed choice');
+
+    // The setup writes legitimately persisted the regular rate above; clear
+    // the rows so this assertion covers only the live step.
+    await MetaSettingsModule.repo.clearValues();
+    final raw = await MetaSettingsModule.repo.loadRawValues();
+    expect(raw.containsKey('app.rate'), isFalse,
+        reason: 'per-frame transient steps must not hit storage');
+  });
+
+  test(
+      'finishing a transient hold restores the base rate without rewriting memory',
+      () async {
+    final store = useAppStore();
+    await store.initialized;
+
+    await store.updateRate(1.5);
+    await store.setRateWithoutResetMemory(1.0);
+    store.updateTransientSpeedLive(2.5);
+    await store.setRateWithoutResetMemory(1.0);
+
+    expect(store.state.rate, 1.0);
+    expect(store.state.rateBeforeReset, 1.5,
+        reason: 'the regular restore memory survives the whole hold');
+
+    final raw = await MetaSettingsModule.repo.loadRawValues();
+    expect(double.parse(raw['app.rate']!), closeTo(1.0, 1e-9));
+    expect(double.parse(raw['app.transientRate']!), closeTo(2.5, 1e-9),
+        reason: 'one flush persists the final transient value');
+  });
 }

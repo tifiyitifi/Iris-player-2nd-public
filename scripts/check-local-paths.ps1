@@ -14,6 +14,10 @@
 #                          when the path itself is public
 #   5. a real title+episode in prose (`CHANGELOG.md`, `AGENTS.md`, `README*`,
 #                          `docs/**`); test fixtures and UI strings are exempt
+#   6. a downloaded media name  a stem tagged by a downloader (`via <tool>`) or
+#                          a catalog label code (`ABC-123`). A downloaded file
+#                          is personal in every file, tests included, so this
+#                          rule is not limited to prose.
 #
 # Modes:
 #
@@ -113,6 +117,16 @@ $titlePattern = '[\u3400-\u4dbf\u4e00-\u9fff]{3,}\s*\u7b2c\s*\d+\s*\u96c6'
 # shape. The fragments are concatenated so this file does not match itself.
 $credPattern = ('(?i)\b(?:https?|ftps?|sftp|webdav|dav|smb)' + ':' + '//' +
     '[^\s/@:]+:[^\s/@]+@')
+
+# A downloaded media file leaks a real title even when the stem is not Chinese:
+# a downloader tags it with `via <Tool>` and a catalog release names it with a
+# label code. Both are personal, so they are rejected in every file - tests and
+# code included - not only in prose. The `via` half requires a capitalised word
+# so ordinary prose ("opened via the player") stays clean; the fragments are
+# assembled in the self-test below so this file does not match itself.
+$mediaExtPattern = '\.(mp4|mkv|avi|mov|wmv|flv|m4v|ts|webm|mp3|flac|m4a|wav|srt|ass|ssa|vtt)\b'
+$downloaderPattern = 'via\s+[A-Z][A-Za-z0-9._-]+'
+$catalogPattern = '\b[A-Z]{2,5}-[0-9]{3,4}\.(mp4|mkv|avi|mov|wmv|flv|m4v|ts|webm)\b'
 
 # Files whose very presence in a commit is the leak.
 $dataPattern = '(^\.local_privacy/|^\.ai_knowledge/|^\.opensquilla/|^\.commandcode/|^\.opencode/|(^|/)userdata/|(^|/)portable\.flag$|\.(sqlite|db|wal|shm|journal)$)'
@@ -256,6 +270,20 @@ function Find-TitleEpisode {
     return $null
 }
 
+# Returns the downloader tag or catalog code that marks a media name, or $null.
+# The line must also carry a media extension: a `via <Tool>` sentence in prose
+# is not a file name.
+function Find-DownloadedMedia {
+    param([string]$Text)
+
+    if ($Text -notmatch $mediaExtPattern) { return $null }
+    $downloader = [regex]::Match($Text, $downloaderPattern)
+    if ($downloader.Success) { return "a downloader tag: $($downloader.Value)" }
+    $catalog = [regex]::Match($Text, $catalogPattern)
+    if ($catalog.Success) { return "a catalog code: $($catalog.Value)" }
+    return $null
+}
+
 # Returns every @{ Kind = 'path' | 'private'; Message = '...' } found on the
 # line. Collecting all of them matters in -All mode, where a path is only a
 # warning: a private term must not be hidden behind a path on the same line.
@@ -274,6 +302,10 @@ function Find-Problems {
         if ($title -ne $null) {
             $found.Add(@{ Kind = 'private'; Message = "real title and episode at ${Where}: $($title.Value)" })
         }
+    }
+    $media = Find-DownloadedMedia -Text $Text
+    if ($media -ne $null) {
+        $found.Add(@{ Kind = 'private'; Message = "downloaded media name at ${Where}: $media" })
     }
     if ($InProse -and $Text -match $tildePattern) {
         $found.Add(@{ Kind = 'path'; Message = "local home path at ${Where}" })
@@ -401,6 +433,25 @@ foreach ($case in $filterTests) {
     if ([bool]$hit -ne $case.local) {
         Write-Host ("FAIL: self-test, {0}: local={1}" -f $case.what, (-not $case.local))
         Write-Host "FAIL: the check itself is broken; fix the public roots before trusting a green run"
+        exit 2
+    }
+}
+
+# Downloader and catalog samples are assembled at run time so this file does
+# not contain the shape it refuses.
+$mediaTests = @(
+    @{ what = 'a downloader tag on a media file'; text = ('a.mp4 ' + 'via ' + 'SomeTool'); hit = $true },
+    @{ what = 'a catalog code on a media file'; text = ('ABC' + '-123' + '.mp4'); hit = $true },
+    @{ what = 'a plain media file'; text = 'a.mp4'; hit = $false },
+    @{ what = 'a catalog code without a media suffix'; text = ('SHA' + '-256'); hit = $false },
+    @{ what = 'a downloader word without a media file'; text = ('sent via ' + 'SomeTool'); hit = $false },
+    @{ what = 'a lowercase word after via'; text = ('opened via the player, a.mp4'); hit = $false }
+)
+foreach ($case in $mediaTests) {
+    $hit = $null -ne (Find-DownloadedMedia -Text $case.text)
+    if ($hit -ne $case.hit) {
+        Write-Host ("FAIL: self-test, {0}: hit={1}" -f $case.what, $hit)
+        Write-Host "FAIL: the check itself is broken; fix the downloaded-media patterns before trusting a green run"
         exit 2
     }
 }

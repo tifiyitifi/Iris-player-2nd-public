@@ -33,6 +33,38 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 final areaKeyLog = AreaKeyLog(LogKeys.legacyGesture);
 
+/// Which speed session a dual-axis pan is currently driving.
+///
+/// The two sessions have DIFFERENT writers: a transient hold must never call
+/// the regular selector's `updateRateLive` (it would rewrite
+/// `rateBeforeReset`), and the regular window must never write the transient
+/// rate (the user's choice would not persist). The action kind therefore has
+/// to be matched, not just "some speed action is on this axis".
+enum SpeedPanSession { transient, regular }
+
+/// Which long-press pan a dual-axis speed session dispatches.
+///
+/// Both bars are horizontal in that mode, so the horizontal intent is the
+/// stable one — but the gesture editor lets the user disable it, keep only the
+/// vertical entry, or assign a non-speed action to the horizontal pan. Only an
+/// axis actually carrying the action of THIS session may drive it; otherwise a
+/// custom layout's seek/volume gesture, or the other session's writer, would
+/// run instead of the speed change.
+@visibleForTesting
+GestureIntent? dualAxisSpeedPanIntent({
+  required GestureActionType horizontal,
+  required GestureActionType vertical,
+  required SpeedPanSession session,
+}) {
+  final GestureActionType wanted = switch (session) {
+    SpeedPanSession.transient => GestureActionType.updateTransientSpeed,
+    SpeedPanSession.regular => GestureActionType.updatePlaybackRateFromSelector,
+  };
+  if (horizontal == wanted) return GestureIntent.longPressPanHorizontal;
+  if (vertical == wanted) return GestureIntent.longPressPanVertical;
+  return null;
+}
+
 class GestureExecContext {
   /// BuildContext is required to re-resolve MediaPlayer
   /// because MediaPlayer identity is NOT stable across
@@ -59,6 +91,11 @@ class GestureRuntimeState {
   bool isLongPress = false;
   bool isTransientSelector = false;
 
+  /// The regular (bottom) speed window is open. Unlike the transient flags this
+  /// is not a UI store field: it only tells the pan dispatcher which writer the
+  /// session owns, so a custom layout cannot feed it through the transient one.
+  bool isSpeedWindowActive = false;
+
   Axis? panDirection;
 
   Offset? startNormalizedPos;
@@ -66,10 +103,8 @@ class GestureRuntimeState {
   Offset? lastTapDownPos;
 
   Duration startSeekPosition = Duration.zero;
-  int initialSpeedIndex = 0;
-  Axis? speedLiveAxis;
+  SpeedGestureSession? speedSession;
   int startSeekStepSeconds = 0;
-  double speedDy = 0.0;
 
   void resetPan() {
     isDragging = false;
@@ -81,8 +116,8 @@ class GestureRuntimeState {
     isTouch = false;
     isLongPress = false;
     isTransientSelector = false;
-    speedLiveAxis = null;
-    speedDy = 0.0;
+    isSpeedWindowActive = false;
+    speedSession = null;
     resetPan();
   }
 }
@@ -112,7 +147,8 @@ Gesture useRegionGesture({
   required void Function(double finalSpeed) hideSpeedSelector,
   required void Function(double speed, double visualOffset) updateSelectedSpeed,
   void Function()? showTitleOnly,
-  void Function(double speed, double dx, double dy)? updateDualAxisSpeed,
+  void Function(double speed, double rowOffset, SpeedGestureRow row)?
+      updateDualAxisSpeed,
 }) {
   final context = useContext();
 
@@ -159,6 +195,20 @@ Gesture useRegionGesture({
   double closestSpeedMatch(double rate) {
     return speedStops.reduce(
       (a, b) => (a - rate).abs() < (b - rate).abs() ? a : b,
+    );
+  }
+
+  /// Starts a fresh two-bar session for a speed gesture. The gate is read from
+  /// the live store so a settings flip mid-gesture changes the engine.
+  SpeedGestureSession newSpeedSession(AppStore app, double initialRate) {
+    final SpeedGestureMode mode = resolveSpeedGestureMode(
+      app.state,
+      metadataEnabled: app.state.useMetadataSettings && MetaSettingsModule.ready,
+    );
+    return SpeedGestureSession(
+      mode: mode,
+      initialIndex: speedStops.indexOf(closestSpeedMatch(initialRate)),
+      initialRate: initialRate,
     );
   }
 
@@ -278,97 +328,76 @@ Gesture useRegionGesture({
       final baseRate = ctx.app.state.rate;
       final transient = ctx.app.state.transientRate;
 
-      final closest = closestSpeedMatch(transient);
-      ctx.state.initialSpeedIndex = speedStops.indexOf(closest);
-
-      gestureState.value.isTransientSelector = false;
+      ctx.state.speedSession = newSpeedSession(ctx.app, transient);
+      ctx.state.isTransientSelector = false;
 
       ctx.app.updatePlaybackRateBeforeTransient(baseRate);
       ctx.ui.updateIsTransientSpeedActive(true);
-      ctx.app.updateRate(transient);
+      // Live from the first frame, without touching the regular memory.
+      ctx.app.updateTransientSpeedLive(transient);
     },
     GestureActionType.updateTransientSpeed: (_, pos, total, ___, ctx) {
-      final mode = resolveSpeedGestureMode(
-        ctx.app.state,
-        metadataEnabled:
-            ctx.app.state.useMetadataSettings && MetaSettingsModule.ready,
-      );
-      final bool selectorVisible = ctx.ui.state.isTransientSpeedActive;
-      final Axis? liveAxis =
-          resolveSpeedLockedAxis(total, previous: ctx.state.speedLiveAxis);
-      if (liveAxis != null) ctx.state.speedLiveAxis = liveAxis;
-      final int prevIndex =
-          speedStops.indexOf(ctx.app.state.transientRate);
-      final int index = resolveDualAxisSpeedIndex(
-        baseIndex: ctx.state.initialSpeedIndex,
-        total: total,
-        mode: mode,
-        isSelectorVisible: selectorVisible,
-        previousAxis: ctx.state.speedLiveAxis,
-      );
-      final speed = speedStops[index];
-      ctx.state.speedDy = total.dy;
-      if (index != prevIndex) HapticFeedback.selectionClick();
-      if (mode == SpeedGestureMode.dualAxis && updateDualAxisSpeed != null) {
-        updateDualAxisSpeed(speed, total.dx, total.dy);
+      final SpeedGestureSession? session = ctx.state.speedSession;
+      if (session == null) return;
+      final ({int index, SpeedGestureRow row, double rowOffset}) next =
+          session.update(total);
+      final double speed = session.rateAt(speedStops, next.index);
+      if (session.hasMoved && ctx.app.state.transientRate != speed) {
+        HapticFeedback.selectionClick();
+      }
+      if (session.mode == SpeedGestureMode.dualAxis &&
+          updateDualAxisSpeed != null) {
+        updateDualAxisSpeed(speed, next.rowOffset, next.row);
       } else {
-        updateSelectedSpeed(speed, total.dx);
+        updateSelectedSpeed(speed, next.rowOffset);
       }
       if (!ctx.state.isTransientSelector &&
-          selectorVisible &&
-          shouldOpenTransientSpeedWindow(
-            total: total,
-            lockedAxis: ctx.state.speedLiveAxis,
-          )) {
+          ctx.ui.state.isTransientSpeedActive &&
+          shouldOpenTransientSpeedWindow(total: total, mode: session.mode)) {
         ctx.state.isTransientSelector = true;
         showTransientSpeedSelector(pos);
       }
-
-      if (ctx.app.state.transientRate != speed) {
-        ctx.app.updateTransientRate(speed);
-      }
+      // One in-memory write per frame; the release flushes it once (ADR 0002).
+      // Before the first step the rate is still the one activation applied, so
+      // an off-grid anchor must not be snapped just because a frame arrived.
+      if (session.hasMoved) ctx.app.updateTransientSpeedLive(speed);
     },
     GestureActionType.deactivateTransientSpeed: (_, __, ___, ____, ctx) {
-      ctx.app.updateRate(
-        ctx.app.state.playbackRateBeforeTransient,
-      );
+      // A temporary override must never become the regular restore memory.
+      unawaited(ctx.app
+          .setRateWithoutResetMemory(ctx.app.state.playbackRateBeforeTransient));
       ctx.ui.updateIsTransientSpeedActive(false);
     },
     GestureActionType.showPlaybackRateSelector: (_, pos, ___, ____, ctx) {
-      final current = ctx.app.state.rate;
-      final closest = closestSpeedMatch(current);
-      ctx.state.initialSpeedIndex = speedStops.indexOf(closest);
+      ctx.state.speedSession = newSpeedSession(ctx.app, ctx.app.state.rate);
+      ctx.state.isSpeedWindowActive = true;
+      final SpeedGestureSession session = ctx.state.speedSession!;
       showSpeedSelector(pos);
+      final double anchorSpeed = session.rateAt(speedStops, session.index);
+      updateSelectedSpeed(anchorSpeed, 0.0);
+      if (session.mode == SpeedGestureMode.dualAxis) {
+        updateDualAxisSpeed?.call(anchorSpeed, 0.0, SpeedGestureRow.tenths);
+      }
     },
     GestureActionType.updatePlaybackRateFromSelector: (_, __, total, ___, ctx) {
-      final mode = resolveSpeedGestureMode(
-        ctx.app.state,
-        metadataEnabled:
-            ctx.app.state.useMetadataSettings && MetaSettingsModule.ready,
-      );
-      final Axis? liveAxis =
-          resolveSpeedLockedAxis(total, previous: ctx.state.speedLiveAxis);
-      if (liveAxis != null) ctx.state.speedLiveAxis = liveAxis;
-      final int prevIndex = speedStops.indexOf(ctx.app.state.rate);
-      final int index = resolveDualAxisSpeedIndex(
-        baseIndex: ctx.state.initialSpeedIndex,
-        total: total,
-        mode: mode,
-        isSelectorVisible: true,
-        previousAxis: ctx.state.speedLiveAxis,
-      );
-      final speed = speedStops[index];
-      if (index != prevIndex) HapticFeedback.selectionClick();
-      ctx.state.speedDy = total.dy;
-      if (mode == SpeedGestureMode.dualAxis && updateDualAxisSpeed != null) {
-        updateDualAxisSpeed(speed, total.dx, total.dy);
+      final SpeedGestureSession? session = ctx.state.speedSession;
+      if (session == null) return;
+      final ({int index, SpeedGestureRow row, double rowOffset}) next =
+          session.update(total);
+      final double speed = session.rateAt(speedStops, next.index);
+      if (session.hasMoved && ctx.app.state.rate != speed) {
+        HapticFeedback.selectionClick();
+      }
+      if (session.mode == SpeedGestureMode.dualAxis &&
+          updateDualAxisSpeed != null) {
+        updateDualAxisSpeed(speed, next.rowOffset, next.row);
       } else {
-        updateSelectedSpeed(speed, total.dx);
+        updateSelectedSpeed(speed, next.rowOffset);
       }
-
-      if (ctx.app.state.rate != speed) {
-        ctx.app.updateRate(speed);
-      }
+      // Memory-only while the finger moves; onLongPressEnd commits once. A
+      // dead-zone frame at an off-grid anchor is not a choice and must not
+      // rewrite the rate (or its restore memory).
+      if (session.hasMoved) ctx.app.updateRateLive(speed);
     },
     GestureActionType.openTagPlaySheet: (_, __, ___, ____, ctx) {
       openTagPlaySheet(ctx.context);
@@ -378,6 +407,16 @@ Gesture useRegionGesture({
   /// ─────────────────────────────────────────────
   /// Dispatch
   /// ─────────────────────────────────────────────
+  GestureActionType actionTypeFor(GestureIntent intent, Offset global) {
+    final normalizedPos =
+        gestureState.value.startNormalizedPos ?? normalized(global);
+    return resolveAction(
+      intent: intent,
+      normalizedPos: normalizedPos,
+      layouts: layouts,
+    ).type;
+  }
+
   void dispatch(
     GestureIntent intent,
     Offset global,
@@ -545,22 +584,37 @@ Gesture useRegionGesture({
       metadataEnabled:
           appStore.state.useMetadataSettings && MetaSettingsModule.ready,
     );
-    final bool inSpeedSession = uiStore.state.isTransientSpeedActive ||
+    final bool transientSession = uiStore.state.isTransientSpeedActive ||
         gestureState.value.isTransientSelector;
-    if (mode == SpeedGestureMode.dualAxis && inSpeedSession) {
-      final Axis? liveAxis = resolveSpeedLockedAxis(
-        total,
-        previous: gestureState.value.speedLiveAxis,
+    final bool regularSession = gestureState.value.isSpeedWindowActive;
+    if (mode == SpeedGestureMode.dualAxis &&
+        (transientSession || regularSession)) {
+      // Both bars are horizontal now; vertical travel only selects a bar
+      // inside the executor. Dispatch one stable intent (ADR 0003) — but a
+      // custom layout may have disabled the horizontal one and kept the
+      // vertical one, so pick whichever the user actually assigned THIS
+      // session's action to instead of forcing horizontal and getting `none`.
+      final intent = dualAxisSpeedPanIntent(
+        horizontal: actionTypeFor(
+          GestureIntent.longPressPanHorizontal,
+          details.globalPosition,
+        ),
+        vertical: actionTypeFor(
+          GestureIntent.longPressPanVertical,
+          details.globalPosition,
+        ),
+        session: transientSession
+            ? SpeedPanSession.transient
+            : SpeedPanSession.regular,
       );
-      if (liveAxis != null) gestureState.value.speedLiveAxis = liveAxis;
-      dispatch(
-        liveAxis != Axis.vertical
-            ? GestureIntent.longPressPanHorizontal
-            : GestureIntent.longPressPanVertical,
-        details.globalPosition,
-        total,
-        details.offsetFromOrigin,
-      );
+      if (intent != null) {
+        dispatch(
+          intent,
+          details.globalPosition,
+          total,
+          details.offsetFromOrigin,
+        );
+      }
       return;
     }
     final axis = total.dx.abs() > total.dy.abs() ? Axis.horizontal : Axis.vertical;
@@ -578,6 +632,8 @@ Gesture useRegionGesture({
         hideSpeedSelector(appStore.state.transientRate);
       } else {
         hideSpeedSelector(appStore.state.rate);
+        // The regular speed window adjusted the rate live; flush once here.
+        unawaited(appStore.commitRate());
       }
       //only revert transient speed if it was actually activated during this gesture
       if (execCtx.ui.state.isTransientSpeedActive) {
@@ -703,7 +759,7 @@ Gesture useRegionGesture({
       final bool hiddenForRc = rc && !seeking && !holding && !armed;
       if (hiddenForRc) {
         if (showTitleOnly != null) {
-          showTitleOnly!.call();
+          showTitleOnly.call();
         } else {
           uiStore.updateIsShowControl(true);
           uiStore.updateIsHovering(true);

@@ -1,4 +1,5 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 
 part 'scenario_explicit_item.freezed.dart';
 part 'scenario_explicit_item.g.dart';
@@ -26,6 +27,10 @@ abstract class ScenarioExplicitItem with _$ScenarioExplicitItem {
     @Default(0) int addOrder,
     /// UI sort value at add time (replay as-added order).
     String? uiSortKey,
+
+    /// Head/tail pinning used only by the custom order mode; null = the
+    /// ordinary middle block.
+    ScenarioPlacement? placement,
     DateTime? createdAt,
   }) = _ScenarioExplicitItem;
 

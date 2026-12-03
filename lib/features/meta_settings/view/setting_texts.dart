@@ -20,6 +20,7 @@ abstract final class SettingTexts {
         'screen_orientation' => t.screen_orientation,
         'slider_type' => t.set_slider_type,
         'set_portrait_bar_align' => t.set_portrait_bar_align,
+        'follow_gravity_orientation' => t.follow_gravity_orientation,
         'reuse_last_orientation' => t.reuse_last_orientation,
         'show_controls_on_play_to_pause' => t.show_controls_on_play_to_pause,
         'language' => t.language,
@@ -136,6 +137,8 @@ abstract final class SettingTexts {
           t.always_play_from_beginning_description,
         'show_controls_on_play_to_pause_description' =>
           t.show_controls_on_play_to_pause_description,
+        'follow_gravity_orientation_desc' =>
+          t.follow_gravity_orientation_desc,
         'keyboard_shortcut_scheme_desc' => t.set_keyboard_shortcut_scheme_desc,
         'desktop_control_bar_layout_desc' =>
           t.set_desktop_control_bar_layout_desc,

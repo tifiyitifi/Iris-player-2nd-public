@@ -1,6 +1,6 @@
 # Picture adjustment (video transform)
 
-Status: **in progress**, working branch.
+Status: **shipped** (v2.1.2).
 
 Picture adjustment lets the viewer mirror, rotate and re-grade the picture that
 is on screen right now, from the player's **More -> 画面调整** entry. It is a
@@ -23,7 +23,8 @@ In scope:
 
 Out of scope:
 
-- persistence across videos or launches;
+- persistence across videos or launches (the gravity row is a deliberate
+  exception and is owned by `docs/features/gravity_orientation/`);
 - arbitrary angle rotation, crop, zoom, shear;
 - per-file profiles or presets;
 - applying the adjustment to the independent Sub Audio engine, the desktop
@@ -38,8 +39,8 @@ Out of scope:
 | Platforms | Android, Windows (Linux builds pass CI) |
 | Backends | media_kit (mpv) and fvp |
 | State lifetime | session only; reset on media change and restart |
-| Settings namespace | none (deliberately not a meta-setting) |
-| Persisted state | none |
+| Settings namespace | none for the picture; the panel's one gravity row reads `app.followGravityOrientation` |
+| Persisted state | none for the picture; the gravity switch is an app setting (`0009`) |
 | Drift schema | unchanged |
 
 ## Reading order

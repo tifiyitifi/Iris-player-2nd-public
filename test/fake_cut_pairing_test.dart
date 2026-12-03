@@ -7,17 +7,15 @@ import 'package:iris/features/fake_cut/services/fake_cut_pairing.dart';
 /// video in the folder is an ORPHAN — listed in the tab's collapsed section and
 /// never applied to a video it does not describe.
 ///
-/// The two fixtures below are the real names from a shared cut folder: a batch
+/// The two fixtures below are neutral stand-ins for a shared cut folder: a batch
 /// folder holds many videos, so "list every project in the directory" bound both
 /// projects to whichever video was playing.
 void main() {
-  // Real-world names from the reporting folder (CJK + an em dash + `-proj`).
-  const String videoA = '汉服少女via VidBee.mp4';
-  const String projectA = '汉服少女via VidBee-proj.llc';
-  const String videoB =
-      '與室友的真心話大冒險最終導致她的_ shinaryen — 愛沙尼亞 xHamster.mp4';
-  const String projectB =
-      '與室友的真心話大冒險最終導致她的_ shinaryen — 愛沙尼亞 xHamster-proj.llc';
+  // Neutral names: the pairing rule only cares that the two stems differ.
+  const String videoA = 'sample-a.mp4';
+  const String projectA = 'sample-a-proj.llc';
+  const String videoB = 'sample-b.mp4';
+  const String projectB = 'sample-b-proj.llc';
 
   LlcSibling sibling(String fileName, {String? mediaFileName}) => LlcSibling(
         path: '/videos/$fileName',
@@ -26,7 +24,7 @@ void main() {
 
   test('each project binds to its own video in a shared folder', () {
     final LlcBinding binding = bindLlcProjects(
-      videoNames: <String>[videoA, videoB, 'JUL-265.mp4', 'MIDV-472.mp4'],
+      videoNames: <String>[videoA, videoB, 'sample-c.mp4', 'sample-d.mp4'],
       projects: <LlcSibling>[
         sibling(projectA, mediaFileName: videoA),
         sibling(projectB, mediaFileName: videoB),
@@ -37,7 +35,7 @@ void main() {
         <String>[projectA]);
     expect(binding.forVideo(videoB).map((LlcSibling s) => s.fileName),
         <String>[projectB]);
-    expect(binding.forVideo('JUL-265.mp4'), isEmpty,
+    expect(binding.forVideo('sample-c.mp4'), isEmpty,
         reason: 'a video without a project gets an empty list');
     expect(binding.unmatched, isEmpty);
   });

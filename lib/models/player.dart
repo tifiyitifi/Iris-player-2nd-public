@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:iris/models/file.dart';
+import 'package:iris/utils/seek_tail_guard.dart';
 import 'package:media_kit/media_kit.dart' as media_kit;
 import 'package:media_kit_video/media_kit_video.dart' as media_kit_video;
 import 'package:video_player/video_player.dart';
@@ -22,6 +23,14 @@ class MediaPlayer {
   final Future<void> Function() pause;
   final Future<void> Function(int) backward;
   final Future<void> Function(int) forward;
+
+  /// Backend implementation of the strict relative step: the landing is the
+  /// requested time EXACTLY, not a keyframe. Real players supply one that
+  /// shares the ←/→ burst accumulator (see the two player hooks); stub players
+  /// in tests may leave it null and fall back to [exactStepRelative]'s plain
+  /// absolute seek.
+  final Future<void> Function(int)? exactStepRelativeImpl;
+
   final Future<void> Function() stepBackward;
   final Future<void> Function() stepForward;
   final Future<void> Function(Duration) seek;
@@ -74,6 +83,20 @@ class MediaPlayer {
   Future<void> nudgeAudioSync(int direction) async {}
   Future<void> resetAudioSync() async {}
 
+  /// Strict relative step signed in milliseconds: the landing is the requested
+  /// time, not a keyframe. A backend implementation keeps the step accumulator
+  /// alive across a held key; the fallback still lands exactly (without
+  /// accumulation) for stub players that do not drive a real engine.
+  Future<void> exactStepRelative(int deltaMs) {
+    final impl = exactStepRelativeImpl;
+    if (impl != null) return impl(deltaMs);
+    final int totalMs = duration.inMilliseconds;
+    if (totalMs <= 0) return Future<void>.value();
+    final int target =
+        (position.inMilliseconds + deltaMs).clamp(0, seekTailMaxMs(totalMs));
+    return seek(Duration(milliseconds: target));
+  }
+
   MediaPlayer({
     required this.isInitializing,
     required this.isPlaying,
@@ -88,6 +111,7 @@ class MediaPlayer {
     required this.pause,
     required this.backward,
     required this.forward,
+    this.exactStepRelativeImpl,
     required this.stepBackward,
     required this.stepForward,
     required this.seek,
@@ -200,6 +224,7 @@ class MediaKitPlayer extends MediaPlayer {
     required super.pause,
     required super.backward,
     required super.forward,
+    super.exactStepRelativeImpl,
     required super.stepBackward,
     required super.stepForward,
     required super.seek,
@@ -229,6 +254,7 @@ class FvpPlayer extends MediaPlayer {
     required super.pause,
     required super.backward,
     required super.forward,
+    super.exactStepRelativeImpl,
     required super.stepBackward,
     required super.stepForward,
     required super.seek,

@@ -30,15 +30,61 @@ class MultiBaseOrder extends StoredBaseOrder {
   final MergedOrder order;
 }
 
+/// A custom-order queue as a sequence of APPEND BLOCKS (decision 0011).
+///
+/// The custom queue is `head blocks … middle blocks … tail blocks`; each block
+/// is either a source's membership bitmap over that storage's shared order, or a
+/// small explicit batch stored inline. Concatenating the blocks in order gives
+/// the virtual space the `accepted` bitmap indexes, so the read side pages it
+/// with the same rank/select lookup the other shapes use.
+class BlocksBaseOrder extends StoredBaseOrder {
+  const BlocksBaseOrder(this.blocks);
+
+  final List<StoredBlock> blocks;
+}
+
+/// One block of a [BlocksBaseOrder].
+sealed class StoredBlock {
+  const StoredBlock();
+}
+
+/// A source block: positions in one storage's shared order, ascending.
+class StoredSliceBlock extends StoredBlock {
+  const StoredSliceBlock({
+    required this.orderKey,
+    required this.mediaRev,
+    required this.bits,
+  });
+
+  final String orderKey;
+  final int mediaRev;
+  final BitVector bits;
+}
+
+/// An explicit batch: the batch's node ids in block order.
+class StoredInlineBlock extends StoredBlock {
+  const StoredInlineBlock(this.nodeIds);
+
+  final Int32List nodeIds;
+}
+
+/// The ordinary middle: a global interleave of several streams, exactly the
+/// shape [MultiBaseOrder] stores for a non-custom queue.
+class StoredMergedBlock extends StoredBlock {
+  const StoredMergedBlock(this.order);
+
+  final MergedOrder order;
+}
+
 extension StoredBaseOrderSlices on StoredBaseOrder {
-  /// The concatenation slices, or an empty list for a merged order.
+  /// The concatenation slices, or an empty list for a merged/block order.
   ///
   /// Convenience for tests and legacy call sites; production code branches on
   /// the kind explicitly so a merged order can never be mistaken for a bitmap.
   List<({String orderKey, int mediaRev, BitVector bits})> get singleSlices =>
       switch (this) {
         SingleBaseOrder(:final slices) => slices,
-        MultiBaseOrder() => const [],
+        MultiBaseOrder() || BlocksBaseOrder() => const [],
       };
 }
 
@@ -56,6 +102,12 @@ class SharedIndexCodec {
   /// Slice kinds in the `slices` blob.
   static const int kindSingle = 0;
   static const int kindMerged = 1;
+  static const int kindBlocks = 2;
+
+  /// Block kinds inside a [BlocksBaseOrder].
+  static const int blockSlice = 0;
+  static const int blockInline = 1;
+  static const int blockMerged = 2;
 
   // ── Bitmaps ──
 
@@ -101,6 +153,31 @@ class SharedIndexCodec {
         w
           ..varint(kindMerged)
           ..bytes(order.order.toBytes());
+      case BlocksBaseOrder():
+        w
+          ..varint(kindBlocks)
+          ..varint(order.blocks.length);
+        for (final block in order.blocks) {
+          switch (block) {
+            case StoredSliceBlock():
+              w
+                ..varint(blockSlice)
+                ..string(block.orderKey)
+                ..varint(block.mediaRev)
+                ..bytes(encodeBitmap(block.bits));
+            case StoredInlineBlock():
+              w
+                ..varint(blockInline)
+                ..varint(block.nodeIds.length);
+              for (final id in block.nodeIds) {
+                w.int32(id);
+              }
+            case StoredMergedBlock():
+              w
+                ..varint(blockMerged)
+                ..bytes(block.order.toBytes());
+          }
+        }
     }
     return w.done();
   }
@@ -126,6 +203,45 @@ class SharedIndexCodec {
           throw const FormatException('corrupt merged base order');
         }
         return MultiBaseOrder(merged);
+      case kindBlocks:
+        final n = r.varint();
+        // Every block costs at least one kind byte, so a count larger than the
+        // blob is corrupt (and must not drive a huge list allocation).
+        if (n < 0 || n > data.length) {
+          throw FormatException('implausible block count $n');
+        }
+        final blocks = <StoredBlock>[];
+        for (var i = 0; i < n; i++) {
+          final kind = r.varint();
+          switch (kind) {
+            case blockSlice:
+              blocks.add(StoredSliceBlock(
+                orderKey: r.string(),
+                mediaRev: r.varint(),
+                bits: decodeBitmap(r.bytes()),
+              ));
+            case blockInline:
+              final count = r.varint();
+              // Four bytes per id: a count that cannot fit the blob is corrupt.
+              if (count < 0 || count > data.length ~/ 4) {
+                throw FormatException('implausible inline block count $count');
+              }
+              final ids = Int32List(count);
+              for (var k = 0; k < count; k++) {
+                ids[k] = r.int32();
+              }
+              blocks.add(StoredInlineBlock(ids));
+            case blockMerged:
+              final merged = MergedOrder.decode(r.bytes());
+              if (merged == null) {
+                throw const FormatException('corrupt merged block');
+              }
+              blocks.add(StoredMergedBlock(merged));
+            default:
+              throw FormatException('unknown block kind $kind');
+          }
+        }
+        return BlocksBaseOrder(blocks);
       default:
         throw FormatException('unknown base-order kind $kind');
     }

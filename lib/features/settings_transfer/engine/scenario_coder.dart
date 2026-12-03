@@ -1,8 +1,10 @@
 import 'package:iris/features/scenario_playback/model/domain/scenario.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_exclude_rule.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario_explicit_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_state.dart';
 import 'package:iris/features/scenario_playback/model/db/repositories/scenario_repository.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/settings_transfer/engine/section_coder.dart';
 import 'package:iris/features/settings_transfer/model/import_resolution.dart';
@@ -206,25 +208,25 @@ class ScenarioCoder implements SectionCoder {
                 path: path,
                 recursive: sm['recursive'] as bool? ?? false,
                 kind: kind,
+                placement: _placementOf(sm['placement']),
+                // The custom queue's head/tail blocks are ordered by this
+                // stamp; dropping it turned a restored backup into a new
+                // insertion timeline.
+                createdAt: _dateOf(sm['createdAt']),
               );
             } catch (e) {
               if (!skipErrors) throw e;
             }
           }
           // Explicit items land through the BATCH writer: it preserves batchId /
-          // mediaId / uiSortKey and collapses a repeat against the table's
-          // UNIQUE(scenario_id, storage_id, path). The per-item
-          // `addExplicitItem` loop dropped those fields AND let one repeated row
-          // throw, which with skipErrors=false aborted the whole file — the
-          // remaining scenarios were silently lost. `addOrder` is re-derived per
-          // batch (the writer's own contract), so the visual order is preserved.
-          final explicitBatch = <({
-            String storageId,
-            String path,
-            String? batchId,
-            int? mediaId,
-            String? uiSortKey
-          })>[];
+          // mediaId / uiSortKey / createdAt and collapses a repeat against the
+          // table's UNIQUE(scenario_id, storage_id, path). The per-item
+          // `addExplicitItem` loop dropped those fields AND let one repeated
+          // row throw, which with skipErrors=false aborted the whole file — the
+          // remaining scenarios were silently lost. The append stamps are
+          // preserved because a custom queue's block order is derived from
+          // them; addOrder is re-derived in JSON order.
+          final explicitBatch = <ScenarioExplicitItem>[];
           for (final eRaw in explicitItems) {
             // One malformed item (a non-map, or a field of the wrong JSON type)
             // must not cost the WHOLE scenario: this loop used to sit outside
@@ -233,12 +235,16 @@ class ScenarioCoder implements SectionCoder {
             // reports it; strict mode still aborts (the caller asked for that).
             try {
               final em = (eRaw as Map).cast<String, dynamic>();
-              explicitBatch.add((
+              explicitBatch.add(ScenarioExplicitItem(
+                id: 0,
+                scenarioId: targetId,
+                batchId: em['batchId'] as String?,
                 storageId: em['storageId'] as String? ?? '',
                 path: em['path'] as String? ?? '',
-                batchId: em['batchId'] as String?,
                 mediaId: em['mediaId'] as int?,
                 uiSortKey: em['uiSortKey'] as String?,
+                placement: _placementOf(em['placement']),
+                createdAt: _dateOf(em['createdAt']),
               ));
             } catch (e) {
               if (!skipErrors) rethrow;
@@ -246,7 +252,7 @@ class ScenarioCoder implements SectionCoder {
             }
           }
           try {
-            await repo.addExplicitItems(
+            await repo.addExplicitItemsRaw(
               scenarioId: targetId,
               items: explicitBatch,
             );
@@ -323,4 +329,20 @@ class ScenarioCoder implements SectionCoder {
     }
     return ScenarioSourceKind.folder;
   }
+
+  /// Maps an exported head/tail placement name back to its value; an older
+  /// export (no key) or an unknown name means the ordinary middle block.
+  static ScenarioPlacement? _placementOf(Object? raw) {
+    if (raw is String) {
+      for (final p in ScenarioPlacement.values) {
+        if (p.name == raw) return p;
+      }
+    }
+    return null;
+  }
+
+  /// An exported append stamp; a missing/unreadable value means "not pinned by
+  /// recency" and lets the writer stamp `now` (the pre-v55 shape).
+  static DateTime? _dateOf(Object? raw) =>
+      raw is String && raw.isNotEmpty ? DateTime.tryParse(raw) : null;
 }

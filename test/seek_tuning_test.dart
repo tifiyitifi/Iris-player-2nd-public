@@ -1047,4 +1047,119 @@ void main() {
       expect(def.editorKey, isNotNull);
     });
   });
+
+  group('isStepSeekSource (strict step keeps the burst alive)', () {
+    test('both the keyframe step and the exact step are step sources', () {
+      expect(isStepSeekSource('step'), isTrue);
+      expect(isStepSeekSource('step-exact'), isTrue);
+    });
+
+    test('ordinary absolute seeks are not step sources', () {
+      for (final src in <String>[
+        'player',
+        'dial-tap',
+        'dial-commit',
+        'release-commit',
+        'resume',
+        'lock-retry',
+        '',
+      ]) {
+        expect(isStepSeekSource(src), isFalse, reason: 'src=$src');
+      }
+    });
+  });
+
+  group('exactStepTargetMs (strict relative step landing)', () {
+    const int dur = 60000;
+
+    test('lands on the exact requested millisecond inside the media', () {
+      expect(
+        exactStepTargetMs(baseMs: 10000, deltaMs: 1000, durationMs: dur),
+        11000,
+      );
+      expect(
+        exactStepTargetMs(baseMs: 10000, deltaMs: -1000, durationMs: dur),
+        9000,
+      );
+    });
+
+    test('clamps into [0, lastSeekableMs] so an exact seek never fires EOF', () {
+      expect(
+        exactStepTargetMs(baseMs: 0, deltaMs: -1000, durationMs: dur),
+        0,
+      );
+      expect(
+        exactStepTargetMs(baseMs: dur - 50, deltaMs: 1000, durationMs: dur),
+        lastSeekableMs(dur),
+      );
+      expect(lastSeekableMs(dur), dur - kSeekTailGuardMs);
+    });
+
+    test('clamps the anchor first, like every other relative move', () {
+      expect(
+        exactStepTargetMs(baseMs: dur + 5000, deltaMs: -1000, durationMs: dur),
+        lastSeekableMs(dur),
+      );
+    });
+
+    test('an unknown duration yields 0 (callers drop the press)', () {
+      expect(exactStepTargetMs(baseMs: 5000, deltaMs: 1000, durationMs: 0), 0);
+    });
+  });
+
+  group('shouldDropStepAccumulator (exact rewinds keep the sum)', () {
+    test('a keyframe rewind drops the accumulator', () {
+      expect(
+        shouldDropStepAccumulator(deltaMs: -1000, exact: false),
+        isTrue,
+      );
+    });
+
+    test('a strict rewind keeps it so a held key chains one exact step', () {
+      expect(
+        shouldDropStepAccumulator(deltaMs: -1000, exact: true),
+        isFalse,
+      );
+    });
+
+    test('a forward press never drops it, exact or keyframe', () {
+      for (final exact in <bool>[true, false]) {
+        expect(
+          shouldDropStepAccumulator(deltaMs: 1000, exact: exact),
+          isFalse,
+          reason: 'exact=$exact',
+        );
+      }
+    });
+  });
+
+  group('a kept accumulator chains a reverse strict burst', () {
+    test('reversal re-anchors once, then each press adds one exact step', () {
+      final intent = StepIntent();
+      intent.note(120000, deltaMs: 1000); // a forward burst landed here
+
+      // The first backward press re-anchors on the picture: a forward sum
+      // must not be carried into the reverse direction.
+      expect(
+        intent.baseFor(
+          reportedMs: 119000,
+          lockIntentMs: null,
+          deltaMs: -1000,
+        ),
+        119000,
+      );
+
+      intent.note(118000, deltaMs: -1000);
+      // The sum is now on the reverse axis: the next press chains onto it even
+      // while the picture has not caught up with the landing yet.
+      expect(
+        intent.baseFor(
+          reportedMs: 119000,
+          lockIntentMs: null,
+          deltaMs: -1000,
+        ),
+        118000,
+      );
+    });
+  });
 }

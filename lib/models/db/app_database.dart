@@ -25,6 +25,7 @@ import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart
 import 'package:iris/features/scenario_playback/model/enum/exclude_lifetime.dart';
 import 'package:iris/features/scenario_playback/model/enum/exclude_scope.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/models/store/app_state.dart' show Repeat;
 import 'package:iris/features/scenario_playback/model/db/tables/scenario_excludes_table.dart';
 import 'package:iris/features/scenario_playback/model/db/tables/scenario_explicit_items_table.dart';
@@ -104,6 +105,7 @@ import 'package:iris/models/db/migration/v51_migration.dart';
 import 'package:iris/models/db/migration/v52_migration.dart';
 import 'package:iris/models/db/migration/v53_migration.dart';
 import 'package:iris/models/db/migration/v54_migration.dart';
+import 'package:iris/models/db/migration/v55_migration.dart';
 import 'package:iris/models/db/tables/app_meta_table.dart';
 import 'package:iris/models/db/tables/navigation_table.dart';
 import 'package:iris/models/db/tables/storage_table.dart';
@@ -195,7 +197,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// Increment schema version whenever the database structure changes.
   @override
-  int get schemaVersion => 54;
+  int get schemaVersion => 55;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -420,6 +422,10 @@ class AppDatabase extends _$AppDatabase {
 
           if (from < 54) {
             await MigrationV54(this).run(m);
+          }
+
+          if (from < 55) {
+            await MigrationV55(this).run(m);
           }
         },
 

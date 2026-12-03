@@ -61,6 +61,21 @@ void main() {
     );
   });
 
+  // The tail exact step is a STRICT landing: the target WAS on screen, so it is
+  // authoritative (and the keyframe rule would persist the pre-seek sample).
+  test('an exact step persists the requested target', () {
+    expect(
+      fvpPersistedSeekMs(
+        src: 'step-exact',
+        targetMs: 90000,
+        observedMs: 84000,
+      ),
+      90000,
+    );
+    expect(fvpShouldArmPositionLock('step-exact'), isTrue);
+    expect(fvpStepUsesKeyframeSeek('step-exact'), isFalse);
+  });
+
   test('every other seek persists its requested target', () {
     for (final src in <String>[
       'player',
@@ -140,6 +155,27 @@ void main() {
       expect(
         stepNeedsExactSeek(targetMs: 1000, durationMs: 0, deltaMs: 5000),
         isFalse,
+      );
+    });
+  });
+
+  // Desktop Alt+←/→ (1s) and Alt+Shift+←/→ (the configured step) take the
+  // EXACT path: the absolute seek is attributed `step-exact` so it keeps the
+  // burst accumulator alive while landing on the requested millisecond.
+  group('strict step source (step-exact)', () {
+    test('uses the fvp exact seek, never the keyframe path', () {
+      expect(fvpStepUsesKeyframeSeek('step-exact'), isFalse);
+    });
+
+    test('arms the position lock like every other exact seek', () {
+      expect(fvpShouldArmPositionLock('step-exact'), isTrue);
+    });
+
+    test('persists the requested target, not the pre-seek sample', () {
+      expect(
+        fvpPersistedSeekMs(
+            src: 'step-exact', targetMs: 90000, observedMs: 84000),
+        90000,
       );
     });
   });

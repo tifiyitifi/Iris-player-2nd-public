@@ -47,6 +47,21 @@ void main() {
     });
   });
 
+  group('custom wins over the concrete field', () {
+    test('any field falls back to the custom row', () {
+      for (final field in ScenarioSortField.values) {
+        expect(
+          resolve(order: PlaybackOrder.custom, sortField: field),
+          ScenarioOrderChoice.custom,
+        );
+      }
+    });
+
+    test('custom carries no field', () {
+      expect(ScenarioOrderChoice.custom.sortField, isNull);
+    });
+  });
+
   group('original is an action, not a state', () {
     test('no (order, field) pair ever resolves to it', () {
       for (final field in ScenarioSortField.values) {
@@ -79,6 +94,7 @@ void main() {
     expect(ScenarioOrderChoice.values, const [
       ScenarioOrderChoice.shuffled,
       ScenarioOrderChoice.original,
+      ScenarioOrderChoice.custom,
       ScenarioOrderChoice.name,
       ScenarioOrderChoice.modifiedAt,
       ScenarioOrderChoice.durationMs,
