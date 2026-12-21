@@ -63,11 +63,11 @@ Future<void> openPlayQueueFromControlBar(
   }
 
   final bg = useBackgroundPlaybackStore();
-  // The 副音 queue is offered only while the pair actually owns the controls:
-  // `bgOwnsControls` folds the scope/exhausted/queue-ended session states in,
-  // so an inactive pair (or a closed gate) falls through to the foreground
-  // queue instead of opening a list for a silent engine.
-  final bool bgEnabled = bg.state.bgOwnsControls;
+  // The 副音 queue is offered whenever the controls target it: `bgUiTarget`
+  // folds the gate and the terminal stopRestoreFg state in, while a parked
+  // (out-of-作用范围) pair keeps the list reachable - the engine may jump, it
+  // just never sounds from here.
+  final bool bgEnabled = bg.state.bgUiTarget;
   if (BackgroundPlaybackGate.enabled && bgEnabled) {
     await showControlForHover(
       showPopup(

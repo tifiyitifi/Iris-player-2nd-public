@@ -34,7 +34,7 @@ int _effectiveTotal(BuildContext context) {
   // While the controls target 副音 the transport belongs to the bg LIST (a
   // plain single-file queue, never virtual-merged): visibility and stepping
   // follow it instead of the foreground scenario.
-  final bgIsControl = bg.select(context, (s) => s.bgOwnsControls);
+  final bgIsControl = bg.select(context, (s) => s.bgUiTarget);
   final bgLength = bg.select(context, (s) => s.queue.length);
 
   // Always evaluate the foreground scenario total — hook order must stay

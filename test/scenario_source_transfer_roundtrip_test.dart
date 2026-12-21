@@ -260,6 +260,180 @@ void main() {
     expect(sources.single.path, 'Music');
   });
 
+  test('a tagMembers source round-trips by its portable uuid', () async {
+    final repo = DbModule.scenarioRepo;
+    final tag = await DbModule.tagPlayRepo.createTag(name: 'Transfer Tag');
+    final scenario = await repo.createScenario(name: 'Tag Source Round Trip');
+    await repo.addSource(
+      scenarioId: scenario.id,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: tag.id,
+      tagUuid: tag.uuid,
+    );
+
+    final payload = await ScenarioCoder().encode();
+    expect(payload, isNotNull);
+    await repo.clearSources(scenario.id);
+
+    final results = await ScenarioCoder().importSection(
+      payload,
+      resolution: TransferResolution.overwrite,
+      skipErrors: false,
+    );
+    expect(results.every((r) => r.ok), isTrue, reason: results.toString());
+
+    final sources = await repo.getSources(scenario.id);
+    final tagSource = sources.singleWhere(
+        (s) => s.sourceKind == ScenarioSourceKind.tagMembers);
+    expect(tagSource.tagUuid, tag.uuid);
+    expect(tagSource.tagId, tag.id);
+  });
+
+  test('adding a tag source whose local id already owns a row heals it instead of throwing', () async {
+    final repo = DbModule.scenarioRepo;
+    final scenario = await repo.createScenario(name: 'Tag Id Collision');
+    // A row written before the tag had its portable identity.
+    await repo.addSource(
+      scenarioId: scenario.id,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: 77,
+    );
+
+    // The tag now carries its uuid; the local id still names the same row.
+    await repo.addSource(
+      scenarioId: scenario.id,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: 77,
+      tagUuid: 'portable-77',
+    );
+
+    final sources = await repo.getSources(scenario.id);
+    expect(sources, hasLength(1),
+        reason: 'the unique (scenario, tag_id) row is the same tag');
+    expect(sources.single.tagUuid, 'portable-77');
+  });
+
+  test('a uuid match heals the stale local tag id', () async {
+    final repo = DbModule.scenarioRepo;
+    final scenario = await repo.createScenario(name: 'Tag Id Heal');
+    await repo.addSource(
+      scenarioId: scenario.id,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: 5,
+      tagUuid: 'portable-5',
+    );
+
+    // The tag row was re-created locally: same portable identity, new id.
+    await repo.addSource(
+      scenarioId: scenario.id,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: 6,
+      tagUuid: 'portable-5',
+    );
+
+    final sources = await repo.getSources(scenario.id);
+    expect(sources, hasLength(1));
+    expect(sources.single.tagId, 6,
+        reason: 'the local id cache must follow the resolved tag');
+  });
+
+  test('an unknown tag uuid is dropped, never bound to a same-id tag',
+      () async {
+    final repo = DbModule.scenarioRepo;
+    // A local tag whose autoincrement id happens to equal the id the foreign
+    // export recorded for a DIFFERENT tag.
+    final local = await DbModule.tagPlayRepo.createTag(name: 'Local Unrelated');
+    final payload = <String, dynamic>{
+      'subVersion': 1,
+      'payload': [
+        {
+          'scenario': {'id': 'tag-miss', 'name': 'Tag Miss', 'type': 'userSaved'},
+          'sources': [
+            {
+              'storageId': '',
+              'path': '',
+              'recursive': true,
+              'sourceKind': 'tagMembers',
+              // The exporting database's tag does not exist here...
+              'tagUuid': 'uuid-from-another-database',
+              // ...but its id number does, as an unrelated tag.
+              'tagId': local.id,
+            },
+          ],
+        },
+      ],
+    };
+
+    final results = await ScenarioCoder().importSection(
+      payload,
+      resolution: TransferResolution.append,
+      skipErrors: false,
+    );
+    expect(results.every((r) => r.ok), isTrue, reason: results.toString());
+
+    final imported = (await repo.getAllScenarios())
+        .firstWhere((s) => s.name == 'Tag Miss');
+    expect(await repo.getSources(imported.id), isEmpty,
+        reason: 'a uuid is authoritative: a missing tag is dropped, not '
+            'remapped onto a same-numbered local tag');
+  });
+
+  test('a tag source without a portable uuid may still resolve by local id',
+      () async {
+    final repo = DbModule.scenarioRepo;
+    final local = await DbModule.tagPlayRepo.createTag(name: 'Same Db Tag');
+    final payload = <String, dynamic>{
+      'subVersion': 1,
+      'payload': [
+        {
+          'scenario': {
+            'id': 'tag-same-db',
+            'name': 'Tag Same Db',
+            'type': 'userSaved',
+          },
+          'sources': [
+            {
+              'storageId': '',
+              'path': '',
+              'recursive': true,
+              'sourceKind': 'tagMembers',
+              // A same-database restore written before the uuid existed.
+              'tagId': local.id,
+            },
+          ],
+        },
+      ],
+    };
+
+    final results = await ScenarioCoder().importSection(
+      payload,
+      resolution: TransferResolution.append,
+      skipErrors: false,
+    );
+    expect(results.every((r) => r.ok), isTrue, reason: results.toString());
+
+    final imported = (await repo.getAllScenarios())
+        .firstWhere((s) => s.name == 'Tag Same Db');
+    final sources = await repo.getSources(imported.id);
+    expect(sources, hasLength(1));
+    expect(sources.single.tagId, local.id);
+  });
+
   test('imported excludes never overwrite an unrelated occupied id', () async {
     final repo = DbModule.scenarioRepo;
 

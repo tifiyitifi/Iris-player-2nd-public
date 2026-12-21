@@ -1,4 +1,6 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/model/enum/background_sync_mode.dart';
 import 'package:iris/features/media_library/model/enum/basic_enum.dart';
 import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
@@ -47,6 +49,15 @@ abstract class Scenario with _$Scenario {
     @Default(DuplicatePolicy.allowDuplicate) DuplicatePolicy duplicatePolicy,
     @Default(Repeat.none) Repeat repeatMode,
 
+    /// 副音 source-maintenance mode (ADR 0033). Null = the product default
+    /// (reserved tag + foreground mirror). Only written on background rows.
+    @JsonKey(unknownEnumValue: BackgroundSourceMode.tagAndForeground)
+    BackgroundSourceMode? backgroundSourceMode,
+
+    /// 副音 sync cadence (ADR 0033). Null = automatic.
+    @JsonKey(unknownEnumValue: BackgroundSyncMode.automatic)
+    BackgroundSyncMode? backgroundSyncMode,
+
     /// When true the queue always groups by source (source-internal sort first)
     /// and orders each source by (parentPath, sortField, name) so files of the
     /// same directory stay contiguous. When false each source is sorted by
@@ -71,4 +82,15 @@ abstract class Scenario with _$Scenario {
 
   factory Scenario.fromJson(Map<String, dynamic> json) =>
       _$ScenarioFromJson(json);
+}
+
+/// Effective 副音 modes: the stored value, else the product default. Kept out
+/// of the freezed factory so a legacy row (both NULL) reads as the default
+/// without a backfill.
+extension ScenarioBackgroundModes on Scenario {
+  BackgroundSourceMode get effectiveBackgroundSourceMode =>
+      backgroundSourceMode ?? BackgroundSourceMode.tagAndForeground;
+
+  BackgroundSyncMode get effectiveBackgroundSyncMode =>
+      backgroundSyncMode ?? BackgroundSyncMode.automatic;
 }

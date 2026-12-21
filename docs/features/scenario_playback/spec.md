@@ -2,6 +2,26 @@
 
 One EARS sentence per requirement.
 
+## Surface
+
+- When a scenario surface is opened for a target, the system SHALL resolve that
+  target's scenario and SHALL NOT write the foreground's active scenario for
+  the background target.
+- When two targets are active, the system SHALL keep their temporary page
+  state (override page, browse seed, preview id and return mode) separate.
+- When a queue action mutates its scenario, the system SHALL write the scenario
+  the surface addresses, never the foreground's active one.
+- When a surface applies an order-menu choice, the system SHALL compute the
+  mutation (shuffle on / direction flip / sort field / original rule) from the
+  addressed scenario's own state.
+- When a playable row is activated on a background-target surface, the system
+  SHALL land it on the 副音 runtime and SHALL NOT override the foreground
+  workspace.
+- When a preview addresses the background target, the system SHALL mark the
+  file the 副音 runtime currently sounds as current.
+- When a surface has no closed capability list, the system SHALL allow every
+  capability; the 副音 surface SHALL close only the product's list.
+
 ## Keep order
 
 - When a scenario's keep-order switch is ON, an override-style population SHALL

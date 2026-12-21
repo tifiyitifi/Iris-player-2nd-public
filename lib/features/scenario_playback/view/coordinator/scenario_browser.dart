@@ -4,6 +4,7 @@ import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/media_library/search/store/search_browser_store.dart';
 import 'package:iris/features/media_library/search/view/media_search_page.dart';
 import 'package:iris/features/media_library/store/use_media_lib_browser_store.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/browse/scenario_browse_page.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
 import 'package:iris/features/scenario_playback/view/preview/scenario_preview_page.dart';
@@ -58,21 +59,31 @@ class ScenarioBrowser extends HookWidget {
     this.embeddedInStoragesDb = false,
     this.modeQueueOverride = false,
     this.dockedPanel = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   });
+
+  /// Which playback instance this browser addresses (see
+  /// [ScenarioSurfaceTarget]). Every page inside resolves its scenario
+  /// through it; nothing writes the foreground's active scenario unless the
+  /// target is the foreground.
+  final ScenarioSurfaceTarget target;
 
   @override
   Widget build(BuildContext scenario) {
     final store = useScenarioBrowserStore();
     final ScenarioBrowserMode mode;
     if (modeQueueOverride) {
-      // Queue-override context (floating popup / dock): mount seeds the local
-      // override at the queue and unmount resets it, so pages switch IN PLACE
-      // via the store without ever writing the persisted manager mode.
+      // Queue-override context (floating popup / dock): mount registers a
+      // holder of the target's local override slot and unmount releases it.
+      // Two surfaces of the same target share the slot, so it is cleared only
+      // when the last holder leaves (closing the popup must not reset the
+      // dock's page). Pages switch IN PLACE via the store without ever writing
+      // the persisted manager mode.
       useEffect(() {
-        store.setQueueOverrideMode(ScenarioBrowserMode.queue);
-        return () => store.resetQueueOverride();
+        store.acquireQueueOverride(target);
+        return () => store.releaseQueueOverride(target);
       }, const []);
-      mode = store.select(scenario, (s) => s.queueOverrideMode) ??
+      mode = store.select(scenario, (s) => s.queueOverrideModes[target]) ??
           ScenarioBrowserMode.queue;
     } else {
       mode = store.select(scenario, (s) => s.mode);
@@ -86,6 +97,7 @@ class ScenarioBrowser extends HookWidget {
           embeddedInStoragesDb: embeddedInStoragesDb,
           modeQueueOverride: modeQueueOverride,
           dockedPanel: dockedPanel,
+          target: target,
         ),
       ScenarioBrowserMode.sources =>
         ScenarioSourcesPage(
@@ -93,6 +105,7 @@ class ScenarioBrowser extends HookWidget {
           onExit: onExit,
           embeddedInStoragesDb: embeddedInStoragesDb,
           queueOverride: modeQueueOverride,
+          target: target,
         ),
       ScenarioBrowserMode.browse =>
         ScenarioBrowsePage(
@@ -100,6 +113,7 @@ class ScenarioBrowser extends HookWidget {
           onExit: onExit,
           embeddedInStoragesDb: embeddedInStoragesDb,
           queueOverride: modeQueueOverride,
+          target: target,
         ),
       ScenarioBrowserMode.preview =>
         ScenarioPreviewPage(
@@ -107,6 +121,7 @@ class ScenarioBrowser extends HookWidget {
           onExit: onExit,
           embeddedInStoragesDb: embeddedInStoragesDb,
           queueOverride: modeQueueOverride,
+          target: target,
         ),
       ScenarioBrowserMode.search =>
         MediaSearchPage(
@@ -114,6 +129,7 @@ class ScenarioBrowser extends HookWidget {
           onExit: onExit,
           embeddedInStoragesDb: embeddedInStoragesDb,
           queueOverride: modeQueueOverride,
+          target: target,
         ),
     };
   }
@@ -214,13 +230,14 @@ void openScenarioPreview(
   required String scenarioId,
   ScenarioBrowserMode? returnMode,
   bool queueOverride = false,
+  ScenarioSurfaceTarget target = ScenarioSurfaceTarget.foreground,
 }) {
   final b = useScenarioBrowserStore();
   b
-    ..setPreviewScenarioId(scenarioId)
-    ..setPreviewReturnMode(returnMode);
+    ..setPreviewScenarioId(scenarioId, target)
+    ..setPreviewReturnMode(returnMode, target);
   if (queueOverride) {
-    b.setQueueOverrideMode(ScenarioBrowserMode.preview);
+    b.setQueueOverrideMode(ScenarioBrowserMode.preview, target);
   } else {
     b.setMode(ScenarioBrowserMode.preview);
     useMediaLibBrowserStore().openScenario();
@@ -242,19 +259,27 @@ ManageFromQueueTarget resolveManageFromQueueTarget({required bool canPop}) =>
 /// "Manage scenario" from the Playing Queue: shows the scenario's Sources
 /// (root) inside the same queue popup/panel (no StoragesDb involved).
 /// Back returns to queue, Home stays at Sources root, X closes popup.
+///
+/// [target] decides which instance is managed. The foreground keeps the
+/// historical behavior of aligning the active scenario first; the background
+/// NEVER writes the active scenario - it addresses the paired 副音 workspace
+/// directly (the foreground runtime must not be hijacked by a 副音 panel).
 Future<void> openManagerFromQueue(
   BuildContext context, {
   required String scenarioId,
   required PopupDirection direction,
+  ScenarioSurfaceTarget target = ScenarioSurfaceTarget.foreground,
 }) async {
   final store = usePlaybackScenarioStore();
-  await store.setActiveScenario(scenarioId);
+  if (target == ScenarioSurfaceTarget.foreground) {
+    await store.setActiveScenario(scenarioId);
+  }
   if (!context.mounted) return;
   // Independent from MediaLibBrowserStore / StoragesDb.
   // Clear any browse seed so Sources starts at root.
   useScenarioBrowserStore()
-    ..setBrowseSeed(storageId: null, path: null)
-    ..setQueueOverrideMode(ScenarioBrowserMode.sources);
+    ..setBrowseSeed(storageId: null, path: null, target: target)
+    ..setQueueOverrideMode(ScenarioBrowserMode.sources, target);
 }
 
 /// Jumps to the storagedb Playback Scenario tab.
@@ -292,10 +317,11 @@ void goToScenarioTab(
   PopupDirection direction, {
   required bool embedded,
   required bool queueOverride,
+  ScenarioSurfaceTarget target = ScenarioSurfaceTarget.foreground,
 }) {
   final store = useScenarioBrowserStore();
   if (queueOverride) {
-    store.setQueueOverrideMode(ScenarioBrowserMode.queue);
+    store.setQueueOverrideMode(ScenarioBrowserMode.queue, target);
     return;
   }
   if (embedded) {

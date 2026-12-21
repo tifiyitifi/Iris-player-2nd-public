@@ -8,6 +8,7 @@ import 'package:iris/features/media_library/search/view/widgets/media_search_bar
 import 'package:iris/features/media_library/store/use_media_lib_browser_store.dart';
 import 'package:iris/features/paginated_browser/paginated_browser_controller.dart';
 import 'package:iris/features/paginated_browser/paginated_browser_page.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
 import 'package:iris/utils/get_localizations.dart';
@@ -32,12 +33,17 @@ class MediaSearchPage extends HookWidget {
   /// dock would otherwise hijack the search's routing.
   final bool queueOverride;
 
+  /// Which playback instance this search belongs to; its queue return lands
+  /// on that instance's surface.
+  final ScenarioSurfaceTarget target;
+
   const MediaSearchPage({
     super.key,
     required this.direction,
     this.onExit,
     this.embeddedInStoragesDb = false,
     this.queueOverride = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   });
 
   @override
@@ -54,7 +60,7 @@ class MediaSearchPage extends HookWidget {
         // discarded inside `takeParkedSession` — build NOTHING here so the old
         // results never render; the stale effect below degrades to the
         // SystemPlaying scenario page.
-        final parked = browserStore.takeParkedSession();
+        final parked = browserStore.takeParkedSession(target: target);
         if (parked != null) return parked;
         if (browserStore.parkedWasStale) return null;
         return searchContext == null
@@ -62,9 +68,10 @@ class MediaSearchPage extends HookWidget {
             : MediaSearchDataSource(
                 searchContext: searchContext,
                 queueOverride: queueOverride,
+                target: target,
               );
       },
-      [searchContext, queueOverride],
+      [searchContext, queueOverride, target],
     );
     // v6-D4: a one-shot "parked session was stale" marker — the previous
     // resume attempt discarded a session whose SystemPlaying workspace was
@@ -151,7 +158,7 @@ class MediaSearchPage extends HookWidget {
         if (queueOverride) {
           // Queue-override panel (floating popup / dock): land back on the
           // queue IN PLACE — no persisted-mode write, no route replacement.
-          browser.setQueueOverrideMode(ScenarioBrowserMode.queue);
+          browser.setQueueOverrideMode(ScenarioBrowserMode.queue, target);
         } else {
           browser.setMode(ScenarioBrowserMode.queue);
         }
@@ -159,7 +166,9 @@ class MediaSearchPage extends HookWidget {
       }
       if (isScenario) {
         goToScenarioTab(context, direction,
-            embedded: embeddedInStoragesDb, queueOverride: queueOverride);
+            embedded: embeddedInStoragesDb,
+            queueOverride: queueOverride,
+            target: target);
       } else {
         useMediaLibBrowserStore().closeBrowser();
       }

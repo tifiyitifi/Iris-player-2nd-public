@@ -10,7 +10,6 @@ import 'package:iris/features/background_playback/model/domain/background_mappin
 import 'package:iris/features/background_playback/model/domain/segment_edit_draft.dart';
 import 'package:iris/features/background_playback/model/enum/align_ring_assignment.dart';
 import 'package:iris/features/background_playback/model/enum/bg_sticky_consume.dart';
-import 'package:iris/features/background_playback/model/enum/control_target.dart';
 import 'package:iris/features/background_playback/model/enum/mapping_action.dart';
 import 'package:iris/features/background_playback/resolver/fg_display_window.dart';
 import 'package:iris/features/background_playback/resolver/segment_snap.dart';
@@ -723,13 +722,11 @@ class SegmentAlignEditPanel extends HookWidget {
     // greys the illegal one; the press-time handler re-checks the same rule.
     final isDisplayingBg = bg.select(
       context,
-      (s) => s.displayTarget == ControlTarget.background,
+      (s) => s.bgPictureShown,
     );
 
     void toggleDisplay() {
-      // Arm the capability, then flip which picture is shown.
-      bg.setShowBgVideo(true);
-      bg.cycleDisplayTarget();
+      bg.toggleBgPicture();
     }
 
     // Commit-in-flight latch: the save path awaits a DB write + verification,

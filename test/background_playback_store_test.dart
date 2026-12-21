@@ -44,10 +44,10 @@ void main() {
       final decoded = BackgroundPlaybackStore.normalizeLoaded(
         BackgroundPlaybackState.fromJson(json.decode(encoded)),
       );
-      // 开机状态: the cold-load normalizer re-arms per startArmed (default on)
-      // but keeps the gate shut, clears every session field and never
-      // auto-plays.
-      expect(decoded.enabled, isTrue);
+      // 开机状态: the cold-load normalizer arms only when startArmed is on
+      // (default off, and not serialized) but keeps the gate shut, clears
+      // every session field and never auto-plays.
+      expect(decoded.enabled, isFalse);
       expect(decoded.gateOpen, isFalse);
       expect(decoded.currentIndex, -1);
       expect(decoded.controlTarget, ControlTarget.foreground);
@@ -227,8 +227,8 @@ void main() {
     test('disable clears the session and returns the target to foreground',
         () async {
       await store.enableWithQueue(files);
-      // Starting 副音 focuses the controls (autoFocusControl defaults on) —
-      // assert the target explicitly instead of leaning on cycleTarget.
+      // Starting 副音 keeps the controls on the video by default (ENG-7) —
+      // assert the target explicitly instead of leaning on that preference.
       store.setControlTarget(ControlTarget.background);
       expect(store.state.controlTarget, ControlTarget.background);
 

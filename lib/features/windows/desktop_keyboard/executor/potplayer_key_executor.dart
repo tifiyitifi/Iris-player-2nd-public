@@ -17,12 +17,12 @@ import 'package:iris/features/playback_tools/view/screenshot_capture_flow.dart';
 import 'package:iris/features/playback_tools/view/screenshot_feedback.dart';
 import 'package:iris/models/store/app_state.dart';
 import 'package:iris/features/background_playback/actions/background_playback_actions.dart';
-import 'package:iris/features/background_playback/engine/background_scope_logic.dart';
 import 'package:iris/features/background_playback/services/current_foreground_media_key.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/services/segment_edit_guard.dart';
 import 'package:iris/features/fake_cut/core/fake_cut_background_scope.dart';
 import 'package:iris/features/background_playback/view/player_control_target_scope.dart';
+import 'package:iris/app_shutdown.dart';
 import 'package:iris/features/windows/desktop_keyboard/controller/ab_loop_engine.dart';
 import 'package:iris/features/windows/desktop_keyboard/controller/seek_tiers.dart';
 import 'package:iris/features/windows/desktop_keyboard/store/ab_loop_store.dart';
@@ -48,6 +48,7 @@ import 'package:iris/features/osd/store/osd_store.dart';
 import 'package:iris/features/windows/recycle_bin/recycle_bin.dart';
 import 'package:iris/features/scenario_playback/actions/media_revision_actions.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
+import 'package:iris/features/video_transform/view/video_transform_panel.dart';
 import 'package:iris/features/virtual_media/playback/vm_playback_controller.dart';
 import 'package:iris/features/virtual_media/resolver/vm_stream_merge.dart';
 import 'package:iris/features/virtual_media/service/vm_membership_pin.dart';
@@ -230,7 +231,7 @@ class PotPlayerKeyExecutor {
   Future<bool> _handleMediaKey(LogicalKeyboardKey key) async {
     switch (key) {
       case LogicalKeyboardKey.mediaPlayPause:
-        _togglePlayPause();
+        await _togglePlayPause();
         return true;
       case LogicalKeyboardKey.mediaTrackPrevious:
         PlaybackProviderRegistry.step(forward: false);
@@ -251,7 +252,11 @@ class PotPlayerKeyExecutor {
 
   // ── Action implementations (legacy-semantics mirrors) ──
 
-  void _togglePlayPause() {
+  Future<void> _togglePlayPause() async {
+    // The window close keeps the tree mounted while it disposes the player
+    // (see AppShutdown). A transport command that lands in that gap would call
+    // play() on a disposed backend, so the fence comes before anything else.
+    if (AppShutdown.isActive) return;
     final t = getLocalizations(context);
     // ONE owner publishes the transport flag (ADR 0018); the shared control
     // target decides which runtime's preference it writes. While 副音 owns the
@@ -260,13 +265,16 @@ class PotPlayerKeyExecutor {
     // path drives the player directly.
     final next = !player.isPlaying;
     setActiveTransportFlag(context, playing: next);
-    if (!isBackgroundControlTarget(context)) {
+    if (!isBackgroundTransportTarget(context)) {
+      // Awaited: `play()` may re-open the media and the caller must not race a
+      // second toggle into that open.
       if (next) {
-        player.play();
+        await player.play();
       } else {
-        player.pause();
+        await player.pause();
       }
     }
+    if (!context.mounted) return;
     _showOsd(next ? OsdTexts.playing(t) : OsdTexts.paused(t));
   }
 
@@ -279,7 +287,22 @@ class PotPlayerKeyExecutor {
   /// The neighbour is resolved (and the boundary decided) BEFORE anything is
   /// paused, and a failed spawn restores the paused player — an unsupported
   /// build or a failed launch must never park the current playback.
+  static bool _neighborInFlight = false;
+
   Future<void> _openNeighborInNewWindow({required bool forward}) async {
+    // One spawn at a time: a second press landing while the first is still
+    // resolving the neighbour (a DB read) or launching would pause the same
+    // player twice and open two windows for one key sequence.
+    if (_neighborInFlight) return;
+    _neighborInFlight = true;
+    try {
+      await _openNeighborInNewWindowInner(forward: forward);
+    } finally {
+      _neighborInFlight = false;
+    }
+  }
+
+  Future<void> _openNeighborInNewWindowInner({required bool forward}) async {
     if (!isDesktop) return;
     if (SegmentEditGuard.transportFrozen) return;
     final t = getLocalizations(context);
@@ -392,8 +415,8 @@ class PotPlayerKeyExecutor {
         duration: player.duration));
   }
 
-  /// Strict (exact-landing) relative step for Alt+←/→ (1s) and
-  /// Alt+Shift+←/→ (the configured base step).
+  /// Strict (exact-landing) relative step for Alt+←/→: the configured ←/→ step
+  /// size, landing on the requested millisecond instead of a keyframe.
   ///
   /// The player owns the burst accumulation and the absolute-exact seek, so a
   /// held key advances by one exact step per repeat even while a frame is still
@@ -948,7 +971,7 @@ class PotPlayerKeyExecutor {
             openTagPlaySheet(context, initialCommand: '*'));
         break;
       case PotPlayerAction.playPause:
-        _togglePlayPause();
+        await _togglePlayPause();
         break;
       case PotPlayerAction.toggleBackgroundGate:
         {
@@ -970,28 +993,20 @@ class PotPlayerKeyExecutor {
       case PotPlayerAction.toggleControlTarget:
         {
           // The quick bar's T0 "control fg/bg" button in keyboard form. Same
-          // liveness rule the button renders its enabled state from
-          // (`bgPairInEffect` + the pure 作用范围 verdict + 虚拟剪播), so the
-          // shortcut can never retarget the shared controls onto a 副音 that
-          // is not actually sounding for this media.
+          // addressability rule the button renders its enabled state from
+          // (`bgAddressable`, 虚拟剪播 excluded): a parked pair keeps the
+          // target switch reachable so the user can always come back.
           final bg = useBackgroundPlaybackStore();
           final String? fgKey = currentScopeKey();
-          final bool live = bg.state.bgPairInEffect &&
-              resolveApplyToCurrent(
-                enabled: bg.state.enabled,
-                applyScope: bg.state.applyScope,
-                anchorKey: bg.state.scopeAnchorKey,
-                offMediaKeys: bg.state.bgOffMediaKeys,
-                fgKey: fgKey,
-                fakeCutActive: fakeCutBlocksBackgroundNow(fgKey),
-              );
-          if (!live) {
+          final bool addressable = bg.state.bgAddressable &&
+              !fakeCutBlocksBackgroundNow(fgKey);
+          if (!addressable) {
             _showOsd(OsdTexts.controlTargetUnavailable(t));
             break;
           }
           await bg.cycleTarget();
           if (!context.mounted) break;
-          _showOsd(OsdTexts.controlTarget(bg.state.bgOwnsControls, t));
+          _showOsd(OsdTexts.controlTarget(bg.state.bgUiTarget, t));
         }
         break;
       case PotPlayerAction.previousItem:
@@ -1047,14 +1062,8 @@ class PotPlayerKeyExecutor {
       case PotPlayerAction.hugeSeekForward:
         await _tierSeek(forward: true, tier: SeekTier.huge);
         break;
-      // ── Strict (exact-landing) steps ──
-      // Alt+←/→ = fixed one second; Alt+Shift+←/→ = the user's ←/→ step size.
-      case PotPlayerAction.fineSeekBackward:
-        await _exactStep(forward: false, seconds: kFineSeekSeconds);
-        break;
-      case PotPlayerAction.fineSeekForward:
-        await _exactStep(forward: true, seconds: kFineSeekSeconds);
-        break;
+      // ── Strict (exact-landing) step ──
+      // Alt+←/→ jumps by the user's configured ←/→ step, exactly.
       case PotPlayerAction.strictSeekBackward:
         await _exactStep(
             forward: false, seconds: seekTierSeconds(_stepSeconds, SeekTier.small));
@@ -1290,6 +1299,9 @@ class PotPlayerKeyExecutor {
       case PotPlayerAction.moreMenu:
         showControl();
         moreMenuKeyNotifier.value?.currentState?.showButtonMenu();
+        break;
+      case PotPlayerAction.videoTransformPanel:
+        await _showPanel(const VideoTransformPanel());
         break;
 
       case PotPlayerAction.openFile:

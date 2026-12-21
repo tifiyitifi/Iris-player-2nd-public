@@ -21,14 +21,17 @@ void main() {
     return {for (final r in rows) r.read<String>('name')};
   }
 
-  test('a fresh install has no bg_source_rules table and no tag_id column',
+  test('a fresh install has no bg_source_rules table but the v56 tag columns',
       () async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
-    expect(db.schemaVersion, greaterThanOrEqualTo(49));
+    expect(db.schemaVersion, greaterThanOrEqualTo(56));
     expect(await tableExists(db, 'bg_source_rules'), isFalse);
-    expect((await columns(db, 'scenario_sources')).contains('tag_id'), isFalse);
+    final sourceCols = await columns(db, 'scenario_sources');
+    expect(sourceCols.contains('tag_id'), isTrue,
+        reason: 'v56 adds the tag-source identity column back');
+    expect(sourceCols.contains('tag_uuid'), isTrue);
   });
 
   test('MigrationV48 drops a legacy table, re-entrantly', () async {
@@ -53,11 +56,22 @@ void main() {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(db.close);
 
-    // Force the schema to be created, then simulate a pre-v49 database: the
-    // `tag_id` column exists and a tag-source row lives in the table.
+    // Build the PRE-v49 shape on purpose: v56 now owns the modern table, so a
+    // historical migration test has to recreate the old columns it operated on.
     await columns(db, 'scenario_sources');
+    await db.customStatement('DROP TABLE scenario_sources');
     await db.customStatement(
-        'ALTER TABLE scenario_sources ADD COLUMN tag_id INTEGER');
+      'CREATE TABLE scenario_sources ('
+      'id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, '
+      'scenario_id TEXT NOT NULL, '
+      'storage_id TEXT NOT NULL, '
+      "path TEXT NOT NULL DEFAULT '', "
+      'recursive INTEGER NOT NULL DEFAULT 0, '
+      'source_kind TEXT, '
+      'tag_id INTEGER, '
+      'sort_order INTEGER NOT NULL DEFAULT 0, '
+      'created_at INTEGER)',
+    );
     await db.customStatement(
         "INSERT INTO scenario (id, name, type, repeat_mode, created_at, updated_at) "
         "VALUES ('bg', 'Background', 'background', 'all', 0, 0)");

@@ -65,43 +65,44 @@ void main() {
     });
   });
 
-  group('post-drag 高同步 realignment', () {
-    test('a settled sample past the drift tolerance corrects in the master direction', () {
-      // No jump on either side (the drag already moved the fg), but the bg was
-      // held still for the whole gesture → the drift branch realigns once.
-      final BgMirrorAction action = resolveBgMirrorAction(
-        enabled: true,
-        positionSync: true,
-        standDown: false,
-        bgIsMaster: false,
-        fgJump: false,
-        bgJump: false,
-        fgSystemSeekLanding: false,
-        bgSystemSeekLanding: false,
-        pendingStep: false,
-        mirrorStep: false,
-        lockOffsetReady: true,
-        driftMs: 30000,
-      );
-      expect(action, BgMirrorAction.fgDrivesBg);
+  group('post-drag settled samples', () {
+    BgMirrorAction settled() => resolveBgMirrorAction(
+          enabled: true,
+          positionSync: true,
+          standDown: false,
+          bgIsMaster: false,
+          fgJump: false,
+          bgJump: false,
+          fgSystemSeekLanding: false,
+          bgSystemSeekLanding: false,
+          pendingStep: false,
+          mirrorStep: false,
+          lockOffsetReady: true,
+        );
+
+    test('a settled sample never corrects on its own', () {
+      // ADR 0028: the tick no longer re-anchors or seeks; a long hold is
+      // recovered by the one-shot stall resync, not by the mirror action.
+      expect(settled(), BgMirrorAction.none);
     });
 
-    test('a small drift only re-anchors', () {
-      final BgMirrorAction action = resolveBgMirrorAction(
-        enabled: true,
-        positionSync: true,
-        standDown: false,
-        bgIsMaster: false,
-        fgJump: false,
-        bgJump: false,
-        fgSystemSeekLanding: false,
-        bgSystemSeekLanding: false,
+    test('a long hold is resynced once by the stall latch', () {
+      final first = nextStallResync(
+        latch: false,
+        settled: true,
+        driftMs: 30000,
         pendingStep: false,
-        mirrorStep: false,
         lockOffsetReady: true,
-        driftMs: 120,
       );
-      expect(action, BgMirrorAction.anchor);
+      expect(first.resync, isTrue);
+      final second = nextStallResync(
+        latch: first.latch,
+        settled: true,
+        driftMs: 30000,
+        pendingStep: false,
+        lockOffsetReady: true,
+      );
+      expect(second.resync, isFalse);
     });
   });
 }

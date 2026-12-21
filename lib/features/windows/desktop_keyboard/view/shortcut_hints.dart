@@ -14,7 +14,15 @@ import 'package:iris/store/use_app_store.dart';
 /// The menu renders on every platform, so labels follow the EFFECTIVE scheme
 /// (resolveKeyboardScheme output), never the raw stored value — a stale
 /// potplayer selection with the gate off must keep showing legacy labels.
-enum DesktopShortcutHintTarget { openFile, openLink, history, settings, exit, jumpToTime }
+enum DesktopShortcutHintTarget {
+  openFile,
+  openLink,
+  history,
+  settings,
+  exit,
+  jumpToTime,
+  videoTransform,
+}
 
 String? shortcutHintLabel(
   DesktopShortcutHintTarget target,
@@ -33,6 +41,10 @@ String? shortcutHintLabel(
       // G exists only in the potplayer table; legacy has no jump binding.
       DesktopShortcutHintTarget.jumpToTime =>
         scheme == KeyboardShortcutScheme.potplayer ? 'G' : null,
+      // Alt+V is a potplayer-table binding; the legacy Alt branch only knows
+      // Alt+X, so nothing is advertised there.
+      DesktopShortcutHintTarget.videoTransform =>
+        scheme == KeyboardShortcutScheme.potplayer ? 'Alt + V' : null,
     };
 
 /// Semantic control-bar tooltip targets. Labels follow the EFFECTIVE scheme so
@@ -135,6 +147,8 @@ PotPlayerAction? _actionForTarget(DesktopShortcutHintTarget target) =>
       DesktopShortcutHintTarget.settings => PotPlayerAction.settings,
       DesktopShortcutHintTarget.exit => PotPlayerAction.exitApp,
       DesktopShortcutHintTarget.jumpToTime => PotPlayerAction.jumpToTime,
+      DesktopShortcutHintTarget.videoTransform =>
+        PotPlayerAction.videoTransformPanel,
     };
 
 PotPlayerAction? _actionForKind(ShortcutHintKind kind) => switch (kind) {

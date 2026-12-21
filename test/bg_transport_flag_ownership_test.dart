@@ -61,9 +61,9 @@ class _ProbeEngine extends BackgroundPlaybackEngine {
   }
 }
 
-MediaPlayer _fgPlayer() => MediaPlayer(
+MediaPlayer _fgPlayer({bool playing = true}) => MediaPlayer(
       isInitializing: false,
-      isPlaying: true,
+      isPlaying: playing,
       externalSubtitles: const [],
       position: const Duration(minutes: 1),
       duration: const Duration(minutes: 10),
@@ -281,5 +281,61 @@ void main() {
         reason: 'a 副音 transport command must not rewrite the foreground pref');
     // Let the OSD auto-hide timer fire before teardown.
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('a scope miss silences without dropping the target',
+      (tester) async {
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(bgOutOfScope: true));
+    expect(bg.state.bgUiTarget, isTrue,
+        reason: 'the controls stay on 副音 outside 作用范围');
+    expect(bg.state.bgTransportTarget, isFalse);
+
+    late BuildContext hostContext;
+    late MediaPlayer resolved;
+    await tester.pumpWidget(_harness(
+      engine: engine,
+      player: _fgPlayer(),
+      builder: (context) => HookBuilder(builder: (inner) {
+        hostContext = inner;
+        resolved = resolveActivePlayer(inner);
+        return const SizedBox.shrink();
+      }),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(resolved.position, const Duration(minutes: 1),
+        reason: 'a parked pair publishes the foreground view, not the engine');
+
+    setActiveTransportFlag(hostContext, playing: false);
+    await tester.pump();
+
+    expect(useAppStore().state.autoPlay, isFalse,
+        reason: 'the transport command belongs to the foreground');
+    expect(useBackgroundPlaybackStore().state.bgAutoPlay, isTrue,
+        reason: 'the parked engine flag is untouched');
+    expect(engine.pauses, 0, reason: 'the parked engine is never driven');
+  });
+
+  testWidgets('a parked pair never starts the engine from the play button',
+      (tester) async {
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(bgOutOfScope: true, bgAutoPlay: false));
+    engine.isPlaying = false;
+
+    await tester.pumpWidget(_harness(
+      engine: engine,
+      // Production's parked scope publishes the foreground view.
+      player: _fgPlayer(playing: false),
+      builder: (context) => PlayPauseButton(showControl: () {}),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.pump();
+
+    expect(engine.plays, 0,
+        reason: 'a parked pair must never start the engine');
+    expect(useBackgroundPlaybackStore().state.bgAutoPlay, isFalse);
   });
 }

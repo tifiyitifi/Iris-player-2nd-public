@@ -88,7 +88,10 @@ class Popup<T> extends PopupRoute<T> {
       autofocus: true,
       onKeyEvent: (event) {
         if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _popOnce(context);
+          // Escape asks the route first (maybePop), so an inner PopScope -
+          // the settings group detail - can step back to the index. Barrier
+          // taps and swipes below still dismiss the whole popup directly.
+          Navigator.of(context).maybePop();
         }
       },
       child: Stack(

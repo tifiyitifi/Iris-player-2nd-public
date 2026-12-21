@@ -698,5 +698,41 @@ void main() {
         isNull,
       );
     });
+
+    test('a duplicated media keeps the occurrence the pin was recorded for',
+        () {
+      // `DuplicatePolicy.allowDuplicate` lets the same file appear twice; both
+      // rows share one media key, so a key lookup alone answers the FIRST
+      // occurrence and moves the pin by the prefix difference between them.
+      const List<String> repeated = <String>['s1:a', 's1:x', 's1:a'];
+      expect(
+        resolveAlignAnchorIndex(
+          anchorKey: 's1:a',
+          queueKeys: repeated,
+          preferredIndex: 2,
+        ),
+        2,
+        reason: 'the recorded row wins when the key still sits there',
+      );
+      // The recorded row proving stale (a rebuild moved the key) falls back to
+      // the key lookup instead of trusting a wrong index.
+      expect(
+        resolveAlignAnchorIndex(
+          anchorKey: 's1:a',
+          queueKeys: repeated,
+          preferredIndex: 1,
+        ),
+        0,
+      );
+      // A recorded row for a key that left the window is still a freeze.
+      expect(
+        resolveAlignAnchorIndex(
+          anchorKey: 's1:gone',
+          queueKeys: repeated,
+          preferredIndex: 3,
+        ),
+        isNull,
+      );
+    });
   });
 }

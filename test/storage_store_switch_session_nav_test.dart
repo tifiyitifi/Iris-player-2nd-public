@@ -62,7 +62,7 @@ void main() {
     name: 'nas',
     host: 'nas.local',
     basePath: const ['/'],
-    port: '5005',
+    port: '8080',
     username: 'alice',
     password: 'p',
     https: false,

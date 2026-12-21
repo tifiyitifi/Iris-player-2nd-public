@@ -13,6 +13,7 @@ import 'package:iris/features/media_library/services/media_uri.dart';
 import 'package:iris/features/scenario_playback/actions/explicit_file_probe.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_explicit_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_source.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/scan/model/scenario_source_refresh_state.dart';
 import 'package:iris/features/scenario_playback/scan/store/scenario_source_refresh_store.dart';
 import 'package:iris/features/scenario_playback/scan/view/scenario_source_refresh_summary_dialog.dart';
@@ -152,6 +153,10 @@ ScenarioSourceRefreshPlan planSourceRefresh({
   final seen = <String>{};
   var dropped = 0;
   for (final s in sources) {
+    // A tag source owns no storage path: its members are resolved from the tag
+    // provider, never scanned. Skipping it keeps it out of both the units and
+    // the "dropped" count (its empty storage is not a missing storage).
+    if (s.sourceKind == ScenarioSourceKind.tagMembers) continue;
     if (!storageById.containsKey(s.storageId)) {
       dropped++;
       continue;

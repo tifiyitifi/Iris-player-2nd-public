@@ -7,6 +7,7 @@ import 'package:iris/app_shutdown.dart';
 import 'package:iris/features/background_playback/engine/background_playback_engine.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/engine/background_scope_logic.dart';
+import 'package:iris/features/background_playback/engine/bg_engine_residency.dart';
 import 'package:iris/features/background_playback/hooks/use_background_volume_context.dart';
 import 'package:iris/features/background_playback/model/enum/bg_exhausted_action.dart';
 import 'package:iris/features/background_playback/model/enum/bg_gate_stop_behavior.dart';
@@ -55,10 +56,16 @@ class BackgroundPlaybackScope extends HookWidget {
     final keepWarm = bg.select(context, (s) => s.keepWarmPlayer);
     final backend = useAppStore().select(context, (s) => s.playerBackend);
 
-    // One engine instance for the whole session while enabled OR preloaded
-    // (sub_media §1): constructing it at launch is what removes the black
-    // flash when the user later starts 副音. Recreated on a backend switch.
-    final wantEngine = enabled || keepWarm;
+    // One engine instance for the whole session once anything needed it
+    // (sub_media §1): constructing it at launch is what removed the black
+    // flash, but keeping it forever after the first build is what avoids
+    // paying that construction again on every disable/enable. The residency
+    // latch means `enabled`/`keepWarm` only decide whether to BUILD; the
+    // engine is only released by an explicit release (the 副音 menu's
+    // "彻底关闭后台") or at exit. Recreated on a backend switch.
+    final releaseSeq = bg.select(context, (s) => s.engineReleaseSeq);
+    final residency = useMemoized(() => BgEngineResidency(), [releaseSeq]);
+    final wantEngine = residency.want(enabled: enabled, keepWarm: keepWarm);
     final engine = useMemoized<BackgroundPlaybackEngine?>(
       () => debugEngine ??
           (wantEngine
@@ -66,6 +73,10 @@ class BackgroundPlaybackScope extends HookWidget {
               : null),
       [wantEngine, backend, debugEngine],
     );
+    useEffect(() {
+      if (engine != null) residency.markBuilt();
+      return null;
+    }, [engine]);
     useEffect(() {
       final e = engine;
       if (e == null) return null;
@@ -81,6 +92,17 @@ class BackgroundPlaybackScope extends HookWidget {
         if (debugEngine == null) e.dispose();
       };
     }, [engine, debugEngine]);
+
+    // Keep the secondary runtime's mpv seek/cache tuning in step with the
+    // foreground hook: a cache-preset change must reach BOTH engines.
+    final videoCachePreset =
+        useAppStore().select(context, (s) => s.videoCachePreset);
+    useEffect(() {
+      final e = engine;
+      if (e == null) return null;
+      unawaited(e.applySeekTuning());
+      return null;
+    }, [engine, videoCachePreset]);
 
     final queue = bg.select(context, (s) => s.queue);
     final currentIndex = bg.select(context, (s) => s.currentIndex);

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
+import 'package:iris/features/video_transform/model/enum/video_transform_scope.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 import 'package:iris/features/video_transform/view/video_transform_panel.dart';
 import 'package:iris/l10n/app_localizations.dart';
@@ -53,6 +54,8 @@ void main() {
     void Function(VideoTransformStore)? configure,
   }) async {
     useVideoTransformStore().resetAll();
+    // resetAll keeps the scope, so pin it before any per-test configuration.
+    useVideoTransformStore().setScope(VideoTransformScope.always);
     configure?.call(useVideoTransformStore());
     final Widget app = MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -75,7 +78,10 @@ void main() {
   IconButton resetButton(WidgetTester tester, String label) =>
       tester.widget<IconButton>(resetFinder(label));
 
-  setUp(() => useVideoTransformStore().resetAll());
+  setUp(() {
+    useVideoTransformStore().resetAll();
+    useVideoTransformStore().setScope(VideoTransformScope.always);
+  });
 
   testWidgets('panel renders orientation and color controls', (tester) async {
     await pumpPanel(tester);
@@ -106,6 +112,11 @@ void main() {
   testWidgets('reset is disabled on the untouched picture', (tester) async {
     await pumpPanel(tester);
 
+    // The scope row and the help tile pushed the footer past the viewport.
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextButton, 'Reset all'),
+      200,
+    );
     final TextButton reset = tester.widget<TextButton>(
       find.widgetWithText(TextButton, 'Reset all'),
     );
@@ -139,6 +150,33 @@ void main() {
     expect(resetButton(tester, 'Rotation').onPressed, isNull);
     expect(resetButton(tester, 'Contrast').onPressed, isNull);
     expect(resetButton(tester, 'Saturation').onPressed, isNull);
+  });
+
+  testWidgets('the scope selector updates the store', (tester) async {
+    await pumpPanel(tester);
+    expect(useVideoTransformStore().state.scope, VideoTransformScope.always);
+
+    await tester.tap(find.text('This video'));
+    await tester.pump();
+
+    expect(useVideoTransformStore().state.scope, VideoTransformScope.once);
+  });
+
+  testWidgets('the help section explains the scope and the shortcut',
+      (tester) async {
+    await pumpPanel(tester);
+    await tester.scrollUntilVisible(
+      find.text('About picture adjustment'),
+      200,
+    );
+    // Collapsed by default: the explanation must not push the controls down.
+    expect(find.textContaining('Alt + V'), findsNothing);
+
+    await tester.tap(find.text('About picture adjustment'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Alt + V'), findsOneWidget);
+    expect(find.textContaining('scope decides'), findsOneWidget);
   });
 
   testWidgets('tapping the switch row toggles the field', (tester) async {

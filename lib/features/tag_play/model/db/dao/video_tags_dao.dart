@@ -32,11 +32,25 @@ class VideoTagsDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> updateTag(TagPlayTag tag) {
+    // The definition companion deliberately omits `membership_revision`: that
+    // counter is monotonic and only `bumpMembershipRevision` may write it.
     return (update(videoTagsTable)..where((t) => t.id.equals(tag.id)))
-        .write(tag.toCompanion());
+        .write(tag.toUpdateCompanion());
   }
 
   Future<void> deleteTag(int id) {
     return (delete(videoTagsTable)..where((t) => t.id.equals(id))).go();
+  }
+
+  /// Increments the tag's membership counter. Called in the same transaction
+  /// as every membership write so a persisted scenario generation can tell
+  /// that its member set is stale (adds, removals, retention sweeps).
+  Future<void> bumpMembershipRevision(int tagId) {
+    return customUpdate(
+      'UPDATE video_tags SET membership_revision = membership_revision + 1 '
+      'WHERE id = ?',
+      variables: [Variable.withInt(tagId)],
+      updates: {videoTagsTable},
+    );
   }
 }

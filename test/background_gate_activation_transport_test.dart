@@ -297,7 +297,7 @@ void main() {
       final bg = useBackgroundPlaybackStore();
       await bg.openGate(mediaKey: currentScopeKey(), autoplay: true);
       expect(bg.state.bgPairInEffect, isTrue, reason: 'the pair is live');
-      expect(bg.state.bgOwnsControls, isFalse, reason: 'controls start on fg');
+      expect(bg.state.bgTransportTarget, isFalse, reason: 'controls start on fg');
 
       await tester.pumpWidget(
         _executorHarness(
@@ -311,7 +311,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(bg.state.controlTarget, ControlTarget.background);
-      expect(bg.state.bgOwnsControls, isTrue);
+      expect(bg.state.bgTransportTarget, isTrue);
       expect(bg.state.displayTarget, ControlTarget.foreground,
           reason: 'the shortcut moves the CONTROLS only');
 
@@ -319,7 +319,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(bg.state.controlTarget, ControlTarget.foreground);
-      expect(bg.state.bgOwnsControls, isFalse);
+      expect(bg.state.bgTransportTarget, isFalse);
     });
 
     testWidgets('is inert while 副音 is not in effect for this media',
@@ -366,7 +366,8 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
 
       expect(bg.state.controlTarget, ControlTarget.background);
-      expect(bg.state.bgOwnsControls, isTrue);
+      expect(bg.state.bgTransportTarget, isTrue);
     });
   });
 }
+

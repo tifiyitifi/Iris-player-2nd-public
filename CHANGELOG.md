@@ -1,3 +1,29 @@
+## v2.1.4
+
+### Changelog
+
+1. Settings: Play and General now open on a group index; tapping a group opens its settings, Back or Escape returns to the index, and search covers both tabs. Screenshot folder settings have their own Screenshots group
+2. Gesture regions: each double-tap region can ignore single taps for a set time after a confirmed double tap (default 10 seconds, shown with time units); seek regions are on by default and old layouts migrate once, only the double-tapped region is affected, and the guide shows the note. The side profiles' vertical-pan strip fills its old dead zone with the nearest function
+3. Tags: the library gets a pinned Tags entry with a two-level browser (pinned tags first, newest tag-add first, direction and ordinary media sorts; tapping a file plays the whole tag from it). A scenario can add a whole tag as a source, and deleting a tag clears its source rows; tag source rows explain themselves instead of opening an empty folder
+4. Player display: picture adjustment adds a scope selector (This video / All videos, default All videos; carried within the run only, Reset all keeps the scope, switching back to This video takes effect at the next media change), the desktop Alt+V shortcut (configurable in Settings -> Keyboard) and a help section. The brief progress hover now hides the media name by default, with untouched old defaults migrated once
+5. Sub Audio source set: Sub Audio now has its own scenario source set, choosing Tag only, Tag + foreground (default), Foreground only or Custom, with automatic or manual refresh and Sync now; loading a scenario replaces the set and switches to Custom after confirmation. Its queue, sources, browse, preview and search share the scenario surfaces and act on the Sub Audio instance; a visible playing row no longer recenters on a switch
+6. Sub Audio picture: the layout now includes picture-in-picture (9 anchors, 15-50% size, default 30% bottom-right) and split (side by side or stacked, foreground share 30-80%, default 70/30) besides fullscreen; an empty pane collapses to one picture, and one layout-aware action shows or hides the Sub Audio picture
+7. Sub Audio playback: starting Sub Audio keeps the controls on the foreground video by default (a saved opt-in is kept). When Sub Audio is parked (outside its effective range), the slider shows what it would play at the foreground moment, previews while dragging, commits once on release and draws saved mapping bands, while projected dial/slider drags leave the video untouched. Repeat-one loops from the file's own head, a scrub no longer triggers stall resync, and releasing resources frees the resident engine
+8. Desktop and Windows: Alt+Left/Right steps by the configured seek step (default 5 seconds) with an exact landing, and Space/Enter no longer press focused player or title-bar buttons; the Windows exit-path crash is fixed
+9. Tests and privacy: new feature checkers cover gesture regions, the settings page, tag sources and the title overlay; subtitle test fixtures use neutral placeholders, the local privacy gate warns on private LAN addresses in tests, and retired Sub Audio source-rule strings are removed
+
+### 更新日志
+
+1. 设置：播放与通用改为组索引页——点开分组查看该组设置，返回或 Esc 回到索引，搜索同时覆盖两个标签页；截图目录设置独立成「截图」分组
+2. 手势区域：每个双击区域都可设置「双击后忽略单击」的时长（默认 10 秒，按时/分/秒显示）；跳转区域默认开启，旧布局只迁移一次，且只影响被双击的区域，手势指引会显示提示。侧边配置的竖向滑动条补齐原来的死区，改为最近的功能
+3. 标签：媒体库新增固定的「标签」入口和两级浏览（置顶标签在前、默认按加入时间倒序，可切换方向与普通媒体排序；点文件会从该文件开始播放整个标签）。场景可把整个标签添加为来源，删除标签会清掉对应来源；标签来源行会说明自身，不再打开空文件夹
+4. 播放器显示：画面调整新增「生效范围」——仅当次 / 一直（默认「一直」，仅本次运行内跨视频保留，「全部重置」保留范围，切回「仅当次」从下一个视频起恢复），桌面可用 Alt+V 打开面板（可在 设置 → 键盘 修改），并补充帮助说明。极简进度悬停默认隐藏媒体名称，未改过的旧默认只迁移一次
+5. 副音来源集合：副音现在有自己的场景来源集合，可选 仅标签 / 标签 + 前台（默认）/ 仅前台 / 自选，支持自动刷新、手动刷新和同步刷新；加载场景会先确认，替换来源后切换为自选。副音的队列、来源、浏览、预览和搜索共用场景界面并按副音实例操作；当前播放行可见时切换不再重新居中
+6. 副音画面：布局新增画中画（九个位置、15-50% 大小，默认 30% 右下）和分屏（左右或上下，前台占比 30-80%，默认 70/30），与全屏并列；没有画面的窗格会退回单画面，显示/隐藏副音画面的操作按布局在各入口统一
+7. 副音播放：启动副音默认不再抢走控制栏（已保存的开启选择保留）；超出副音生效范围时，进度条显示副音在前台当前时刻会播放的位置，拖动实时预览、松开一次提交并显示已保存的映射区段，拖动投影圆盘/滑条不会影响视频。单曲循环从文件自身开头循环，拖动时不再触发卡顿重同步，彻底关闭副音会释放常驻引擎
+8. 桌面与 Windows：Alt+左/右按设置的跳转步长（默认 5 秒）精确落点，Space/Enter 不再触发获得焦点的播放器或标题栏按钮；修复 Windows 退出路径崩溃
+9. 测试与隐私：新增手势区域、设置页、标签源和标题覆盖的功能检查；字幕测试夹具改用中性占位名，本地隐私门禁对测试中的私有局域网地址给出警告，并移除已退役的副音来源规则文案
+
 ## v2.1.3
 
 ### Changelog

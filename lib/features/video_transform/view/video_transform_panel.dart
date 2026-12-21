@@ -2,16 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
+import 'package:iris/features/video_transform/model/enum/video_transform_scope.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 import 'package:iris/l10n/app_localizations.dart';
 import 'package:iris/store/use_app_store.dart';
 import 'package:iris/utils/get_localizations.dart';
 import 'package:iris/utils/platform.dart' show isMobilePlatform;
 
-/// The player's "picture adjustment" panel (More -> 画面调整).
+/// The player's "picture adjustment" panel (More -> 画面调整, Alt+V).
 ///
-/// Session-scoped mirror/rotation plus color sliders. All of it is deliberately
-/// runtime-only: the controls reset when the media changes and on restart.
+/// Mirror/rotation plus color sliders, with a scope selector deciding whether
+/// the next video keeps the picture. All of it is deliberately runtime-only:
+/// nothing survives an app restart.
 class VideoTransformPanel extends HookWidget {
   const VideoTransformPanel({super.key});
 
@@ -32,6 +34,27 @@ class VideoTransformPanel extends HookWidget {
           child: Text(
             t.video_transform_panel_title,
             style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        // Scope first: it decides what the next video does, and it is the only
+        // control that is not part of the picture itself.
+        _sectionLabel(context, t.video_transform_scope),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+          child: SegmentedButton<VideoTransformScope>(
+            segments: [
+              ButtonSegment<VideoTransformScope>(
+                value: VideoTransformScope.once,
+                label: Text(t.video_transform_scope_once),
+              ),
+              ButtonSegment<VideoTransformScope>(
+                value: VideoTransformScope.always,
+                label: Text(t.video_transform_scope_always),
+              ),
+            ],
+            selected: {state.scope},
+            onSelectionChanged: (Set<VideoTransformScope> selection) =>
+                store.setScope(selection.first),
           ),
         ),
         // Offered here because this is where a viewer looks when the picture is
@@ -57,7 +80,9 @@ class VideoTransformPanel extends HookWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
           child: Text(
-            t.video_transform_session_hint,
+            state.scope == VideoTransformScope.always
+                ? t.video_transform_hint_always
+                : t.video_transform_hint_once,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -156,6 +181,22 @@ class VideoTransformPanel extends HookWidget {
             icon: const Icon(Icons.restart_alt_rounded, size: 18),
             label: Text(t.video_transform_reset_all),
           ),
+        ),
+        // Collapsed by default: the controls stay the first thing the viewer
+        // sees, while the scope semantics and the shortcut remain discoverable.
+        ExpansionTile(
+          leading: const Icon(Icons.info_outline_rounded, size: 20),
+          title: Text(t.video_transform_help_title),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              t.video_transform_help_body,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
         ),
       ],
     );

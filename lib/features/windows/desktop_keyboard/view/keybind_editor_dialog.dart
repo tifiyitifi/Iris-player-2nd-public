@@ -45,8 +45,6 @@ String keybindActionLabel(PotPlayerAction a, AppLocalizations t) => switch (a) {
       PotPlayerAction.largeSeekForward => t.keybind_act_large_seek_forward,
       PotPlayerAction.hugeSeekBackward => t.keybind_act_huge_seek_backward,
       PotPlayerAction.hugeSeekForward => t.keybind_act_huge_seek_forward,
-      PotPlayerAction.fineSeekBackward => t.keybind_act_fine_seek_backward,
-      PotPlayerAction.fineSeekForward => t.keybind_act_fine_seek_forward,
       PotPlayerAction.strictSeekBackward => t.keybind_act_strict_seek_backward,
       PotPlayerAction.strictSeekForward => t.keybind_act_strict_seek_forward,
       PotPlayerAction.seekStepPopover => t.keybind_act_seek_step_popover,
@@ -90,6 +88,7 @@ String keybindActionLabel(PotPlayerAction a, AppLocalizations t) => switch (a) {
       PotPlayerAction.storagesBrowser => t.keybind_act_storages,
       PotPlayerAction.historyPanel => t.keybind_act_history,
       PotPlayerAction.moreMenu => t.keybind_act_more_menu,
+      PotPlayerAction.videoTransformPanel => t.keybind_act_video_transform,
       PotPlayerAction.openFile => t.keybind_act_open_file,
       PotPlayerAction.openLink => t.keybind_act_open_link,
       PotPlayerAction.closePlayback => t.keybind_act_close_playback,
@@ -123,8 +122,6 @@ String _categoryFor(PotPlayerAction a, AppLocalizations t) {
     PotPlayerAction.largeSeekForward,
     PotPlayerAction.hugeSeekBackward,
     PotPlayerAction.hugeSeekForward,
-    PotPlayerAction.fineSeekBackward,
-    PotPlayerAction.fineSeekForward,
     PotPlayerAction.strictSeekBackward,
     PotPlayerAction.strictSeekForward,
     PotPlayerAction.seekStepPopover,
@@ -179,6 +176,7 @@ String _categoryFor(PotPlayerAction a, AppLocalizations t) {
     PotPlayerAction.storagesBrowser,
     PotPlayerAction.historyPanel,
     PotPlayerAction.moreMenu,
+    PotPlayerAction.videoTransformPanel,
   }.contains(a)) return t.keybind_cat_panels;
   return t.keybind_cat_session;
 }

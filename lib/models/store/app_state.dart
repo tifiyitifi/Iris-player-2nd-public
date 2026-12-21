@@ -730,13 +730,33 @@ abstract class AppState with _$AppState {
     /// Persisted gesture → layout mapping
     @Default({})
     Map<String, Map<GestureIntent, GestureLayout>> gestureLayoutProfiles,
+
+    /// One-time migration marker for the double-tap single-tap guard default.
+    /// While false, the load path arms the guard on stored seek cells once and
+    /// flips this to true; a user who turns the guard off afterwards is never
+    /// re-migrated.
+    @Default(false) bool gestureTapGuardMigrated,
+
+    /// Second one-time marker: the guard window shipped as ten minutes and is
+    /// now ten seconds. While false, seek cells still holding the old default
+    /// are corrected once; a later user choice is never overridden.
+    @Default(false) bool gestureTapGuardWindowMigrated,
+
+    /// One-time marker for the side profiles' vertical-pan partition. The first
+    /// side default left a 40% `none` strip; while this is false, a stored
+    /// layout that still equals that old default is replaced with the
+    /// full-width one. Another user edit is never touched.
+    @Default(false) bool gestureSidePanMigrated,
+
+    /// One-time marker for [minimalTitleConfig]: the media name became hidden
+    /// by default, so a stored config still matching the old default is
+    /// migrated once. Saving the title dialog also flips this, so a deliberate
+    /// old-default choice survives every later load.
+    @Default(false) bool minimalTitleMigrated,
     @Default(false) bool showControlsOnPlayToPause,
     //
     @Default(TitleOverlayConfig()) TitleOverlayConfig controlsTitleConfig,
-    @Default(TitleOverlayConfig(
-      showAppIcon: false,
-      fontSize: 16,
-    ))
+    @Default(kDefaultMinimalTitleConfig)
     TitleOverlayConfig minimalTitleConfig,
     @Default(false) bool useClassicTitleBar,
     @Default(false) bool useLegacyControlBar,

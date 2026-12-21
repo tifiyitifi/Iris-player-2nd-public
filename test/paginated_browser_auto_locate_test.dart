@@ -396,4 +396,101 @@ void main() {
 
     expect(find.byIcon(Icons.my_location), findsNothing);
   });
+
+  testWidgets('a same-page switch to a fully visible row keeps the scroll offset', (tester) async {
+    final ds = _FakePagedDS(
+      totalItems: 20,
+      pageSize: 20,
+      supportCurrent: true,
+      currentIndex: 8,
+      currentToken: 'a',
+    );
+    await tester.pumpWidget(_wrap(PaginatedBrowserPage<String>(
+      dataSource: ds,
+      controller: PaginatedBrowserController<String>(),
+      onClose: () {},
+      showHomePage: false,
+      showBackButton: false,
+      autoLocateOnCurrentChange: true,
+    )));
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('item9')).dy;
+
+    // The next row sits right below the centered playing row and is fully
+    // inside the viewport: following it must only move the highlight.
+    ds.currentIndex = 9;
+    ds.currentToken = 'b';
+    ds.notifyListeners();
+    await tester.pump();
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('item9')).dy, before,
+        reason: 're-centering an already visible row made the dock flash');
+  });
+
+  testWidgets('a same-page switch to an off-screen row still centers it',
+      (tester) async {
+    final ds = _FakePagedDS(
+      totalItems: 40,
+      pageSize: 40,
+      supportCurrent: true,
+      currentIndex: 8,
+      currentToken: 'a',
+    );
+    await tester.pumpWidget(_wrap(PaginatedBrowserPage<String>(
+      dataSource: ds,
+      controller: PaginatedBrowserController<String>(),
+      onClose: () {},
+      showHomePage: false,
+      showBackButton: false,
+      autoLocateOnCurrentChange: true,
+    )));
+    await tester.pumpAndSettle();
+
+    ds.currentIndex = 25;
+    ds.currentToken = 'b';
+    ds.notifyListeners();
+    await tester.pump();
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.text('item25'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('item25')).dy, lessThan(400),
+        reason: 'the off-screen row must be brought into view');
+  });
+
+  testWidgets('a cross-page switch still centers the playing row',
+      (tester) async {
+    final ds = _FakePagedDS(
+      totalItems: 20,
+      pageSize: 5,
+      supportCurrent: true,
+      currentIndex: 0,
+      currentToken: 'a',
+    );
+    await tester.pumpWidget(_wrap(PaginatedBrowserPage<String>(
+      dataSource: ds,
+      controller: PaginatedBrowserController<String>(),
+      onClose: () {},
+      showHomePage: false,
+      showBackButton: false,
+      autoLocateOnCurrentChange: true,
+    )));
+    await tester.pumpAndSettle();
+
+    ds.currentIndex = 17;
+    ds.currentToken = 'b';
+    ds.notifyListeners();
+    await tester.pump();
+    tester.binding.scheduleFrame();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(ds.currentPage, 3);
+    expect(ds.items, contains('item17'));
+    expect(find.text('item17'), findsOneWidget);
+  });
 }

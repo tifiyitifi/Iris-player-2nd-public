@@ -6,6 +6,7 @@ import 'package:iris/features/media_library/services/local_storage_discovery.dar
 import 'package:iris/features/media_library/store/browser_open_mode.dart';
 import 'package:iris/features/media_library/store/use_media_lib_browser_store.dart';
 import 'package:iris/features/media_library/view/content/pages/media_lib_content_page.dart';
+import 'package:iris/features/media_library/view/tag_lib/pages/tag_lib_page.dart';
 import 'package:iris/features/media_library/view/tab/media_lib_tab_page.dart';
 import 'package:iris/features/media_library/view/tab/widget/generic_browser_router_entry.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
@@ -87,7 +88,8 @@ class StoragesDb extends HookWidget {
 
     useEffect(() {
       if (openMode == BrowserOpenMode.mock ||
-          openMode == BrowserOpenMode.libContent) {
+          openMode == BrowserOpenMode.libContent ||
+          openMode == BrowserOpenMode.tagLibContent) {
         browserStore.setLastActiveTab(2);
       }
       return null;
@@ -131,6 +133,14 @@ class StoragesDb extends HookWidget {
     // Media library content browser
     if (openMode == BrowserOpenMode.libContent) {
       return MediaLibContentPage(
+        onBack: () => browserStore.closeBrowser(),
+        onClose: () => Navigator.of(context).pop(),
+      );
+    }
+
+    // Tag lib browser (pinned MediaDb entry): tag folders → member files.
+    if (openMode == BrowserOpenMode.tagLibContent) {
+      return TagLibPage(
         onBack: () => browserStore.closeBrowser(),
         onClose: () => Navigator.of(context).pop(),
       );

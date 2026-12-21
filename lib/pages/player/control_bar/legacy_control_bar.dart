@@ -106,8 +106,13 @@ class LegacyControlBar extends HookWidget {
     // background runtime, transport/shuffle/repeat must read and act on the
     // 副音 queue instead of the foreground one.
     final bg = useBackgroundPlaybackStore();
+    // The queue/shuffle/repeat/stop surfaces address 副音 whenever it is the UI
+    // target (they never sound); play/pause is the only TRANSPORT surface and
+    // must stay with the foreground while the pair is parked.
     final bool bgIsControl =
-        bg.select(context, (s) => s.bgOwnsControls);
+        bg.select(context, (s) => s.bgUiTarget);
+    final bool bgIsTransport =
+        bg.select(context, (s) => s.bgTransportTarget);
     // Hook order must stay stable: read BOTH sides unconditionally, then pick.
     final bool bgShuffle = bg.select(context, (s) => s.shuffle);
     final Repeat bgRepeat = bg.select(context, (s) => s.bgRepeat);
@@ -190,7 +195,7 @@ class LegacyControlBar extends HookWidget {
           ),
           onPressed: () {
             showControl();
-            if (bgIsControl) {
+            if (bgIsTransport) {
               // The scoped MediaPlayer is the 副音 engine here, but the app
               // autoplay flag belongs to the FOREGROUND: writing it from a bg
               // transport command left the video paused when control returned.

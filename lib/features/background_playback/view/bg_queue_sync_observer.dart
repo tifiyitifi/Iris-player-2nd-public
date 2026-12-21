@@ -4,32 +4,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/background_playback/actions/background_playback_actions.dart';
-import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/engine/bg_tag_sync_logic.dart';
 import 'package:iris/features/background_playback/model/enum/bg_queue_sync_mode.dart';
 import 'package:iris/features/background_playback/services/bg_pool_revision.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
+import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
+import 'package:iris/models/db/db_module.dart';
 import 'package:iris/utils/logger.dart';
 
 final _log = AreaKeyLog(LogKeys.player);
 
 /// Folds candidate changes into a RUNNING 副音 queue.
 ///
-/// A run's queue is a snapshot resolved at start time, so a video tagged into
-/// 「副音备选」 (or any tag a source rule reads) never reached the open queue
-/// panel on its own. This observer is the consumer of [BgPoolRevision]: it
-/// re-resolves and rewrites the live queue according to
+/// A run's queue is a snapshot resolved at start time, so a new member of
+/// 「副音备选」 (or any tag a source reads), a scenario source edit, or an append
+/// never reached the open queue panel on its own. This observer reacts to both
+/// signals the 副音 workspace now has: [BgPoolRevision] (coalesced tag
+/// membership) and the scenario store's `sourceScanRevision` (`notifyQueueRefetch`
+/// / definition edits). It re-resolves and rewrites the live queue according to
 /// `BackgroundPlaybackState.queueSyncMode` ([BgQueueSyncMode]).
 ///
 /// It is a separate zero-size widget on purpose. The signal arrives per
 /// membership write, and rebuilding the 1147-line [BackgroundRuntimeScope] (the
 /// mirror, alignment and scope effects) for a queue append would be a
-/// spectacular waste; this widget selects only the three fields it needs, so a
+/// spectacular waste; this widget selects only the fields it needs, so a
 /// reconcile re-renders nothing but itself.
 ///
-/// Everything expensive is decided in [resolveBgTagSyncAction] and in the
-/// candidate cache, so the common "nothing relevant changed" case ends here
-/// without a resolve, a store write, or a persist.
+/// Everything expensive is decided in [resolveBgTagSyncAction], so the common
+/// "nothing relevant changed" case ends here without a store write or a
+/// persist.
 class BgQueueSyncObserver extends HookWidget {
   const BgQueueSyncObserver({super.key});
 
@@ -39,27 +42,33 @@ class BgQueueSyncObserver extends HookWidget {
     final enabled = bg.select(context, (s) => s.enabled);
     final gateOpen = bg.select(context, (s) => s.gateOpen);
     final mode = bg.select(context, (s) => s.queueSyncMode);
+    final scenarioRevision = _scenarioRevision(context);
     // Rebuilds on the signal; the effect below reads the live value.
     useListenable(BgPoolRevision.shared.notifier);
 
-    final lastHandled = useRef(BgPoolRevision.shared.revision);
+    final lastHandled =
+        useRef((BgPoolRevision.shared.revision, scenarioRevision));
     final busy = useRef(false);
     final runOnce = useRef<void Function()>(() {});
     runOnce.value = () {
       if (busy.value) return;
-      final revision = BgPoolRevision.shared.revision;
-      if (revision == lastHandled.value) return;
-      lastHandled.value = revision;
+      final now = (
+        BgPoolRevision.shared.revision,
+        DbModule.isReady
+            ? usePlaybackScenarioStore().state.sourceScanRevision
+            : 0,
+      );
+      if (now == lastHandled.value) return;
+      lastHandled.value = now;
       final store = useBackgroundPlaybackStore();
       // A run that is off, or stopped by the user gate, keeps its queue: the
-      // candidate cache already re-resolved, so the next launch starts from the
-      // current sources.
+      // next launch resolves from the current sources anyway.
       if (!store.state.enabled || !store.state.gateOpen) return;
       busy.value = true;
       unawaited(
         _reconcile(store.state.queueSyncMode).whenComplete(() {
           busy.value = false;
-          // A membership write that landed mid-resolve is not lost.
+          // A write that landed mid-resolve is not lost.
           runOnce.value();
         }),
       );
@@ -68,9 +77,27 @@ class BgQueueSyncObserver extends HookWidget {
     useEffect(() {
       runOnce.value();
       return null;
-    }, [BgPoolRevision.shared.revision, enabled, gateOpen, mode]);
+    }, [
+      BgPoolRevision.shared.revision,
+      scenarioRevision,
+      enabled,
+      gateOpen,
+      mode,
+    ]);
 
     return const SizedBox.shrink();
+  }
+
+  /// The scenario queue revision, read only once the DB is wired.
+  ///
+  /// Store-free widget tests mount this observer without any scenario DB; the
+  /// accessor there would construct the store and its bootstrap would fail on
+  /// the uninitialized repository. Nothing can change the revision without a
+  /// DB, so 0 is the honest value.
+  static int _scenarioRevision(BuildContext context) {
+    if (!DbModule.isReady) return 0;
+    return usePlaybackScenarioStore()
+        .select(context, (s) => s.sourceScanRevision);
   }
 
   /// Folds the freshly resolved pool into the running queue.
@@ -96,7 +123,7 @@ class BgQueueSyncObserver extends HookWidget {
     final current = store.currentFile;
     final window = await BackgroundPlaybackActions.resolveCandidateWindow(
       around: around,
-      aroundKey: current == null ? null : backgroundMediaKey(current),
+      aroundFile: current,
     );
     final candidates = window.files;
     if (candidates.isEmpty) return;

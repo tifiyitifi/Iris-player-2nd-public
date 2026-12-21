@@ -26,6 +26,7 @@ import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_layout.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_profile.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario_surface_policy.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/media_library/model/enum/media_lib_sources.dart';
 import 'package:iris/features/media_library/search/model/search_context.dart';
@@ -36,14 +37,16 @@ import 'package:iris/features/scenario_playback/actions/scenario_explicit_dedup_
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
 import 'package:iris/features/scenario_playback/resolver/explicit_redundancy.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
-import 'package:iris/features/scenario_playback/playback/scenario_playback_provider.dart';
 import 'package:iris/features/scenario_playback/scan/commands/scenario_source_scan_command.dart';
 import 'package:iris/features/scenario_playback/logging/scenario_log_keys.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/store/playback_scenario_store_state.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
+import 'package:iris/features/scenario_playback/view/queue/foreground_queue_binding.dart';
+import 'package:iris/features/scenario_playback/view/queue/scenario_queue_binding.dart';
 import 'package:iris/features/scenario_playback/view/dialogs/show_save_scenario_dialog.dart';
 import 'package:iris/features/scenario_playback/view/sort/scenario_order_choice.dart';
 import 'package:iris/features/scenario_playback/view/widgets/playback_meta_row.dart';
@@ -227,7 +230,13 @@ class PagedScenarioMediaDataSource
   /// A newer fetch bumps this, and a stale one returns without touching state.
   int _fetchGeneration = 0;
 
+  /// Set by [dispose]: every async continuation checks it before touching the
+  /// page state or notifying, since a fetch / store event can land after the
+  /// page is gone (a notify on a disposed ChangeNotifier throws in debug).
+  bool _disposed = false;
+
   StreamSubscription<PlaybackScenarioStoreState>? _storeSub;
+  StreamSubscription<ScenarioQueueRevision>? _revisionSub;
   StreamSubscription<dynamic>? _tagViewSub;
   VoidCallback? _vmFailUnsub;
 
@@ -253,6 +262,11 @@ class PagedScenarioMediaDataSource
   /// Row identity (`mediaKey`) of the playing item on the loaded page, or null
   /// when that row is not on it.
   String? _followRowKey;
+
+  /// Playing identity the [_followRowKey] baseline was taken for. A switch
+  /// changes the identity, so the first refresh after it reseeds the baseline
+  /// instead of mistaking the new item's row for a re-group.
+  String? _followIdentity;
 
   /// False until the first landed fetch seeded [_followRowKey].
   bool _followRowSeeded = false;
@@ -284,18 +298,30 @@ class PagedScenarioMediaDataSource
   /// replacing the current route — see [resolveOpenInFolderHost].
   final bool dockedPanel;
 
+  /// Which playback instance this queue addresses. Every page switch / manage
+  /// entry it writes goes to this target's slot; the foreground default keeps
+  /// the historical behavior.
+  final ScenarioSurfaceTarget target;
+
+  /// What this surface depends on from the addressed instance. The foreground
+  /// binding keeps the historical behaviour verbatim.
+  final ScenarioQueueBinding binding;
+
   PagedScenarioMediaDataSource({
     required this.scenarioId,
     this.onBackExit,
     this.queueOverride = false,
     this.dockedPanel = false,
-  }) {
+    this.target = ScenarioSurfaceTarget.foreground,
+    ScenarioQueueBinding? binding,
+  }) : binding = binding ?? ForegroundQueueBinding(scenarioId: scenarioId) {
     _lastPageSize = _store.state.playingScenarioQueuePageSize;
     _lastSourceScanRevision = _store.state.sourceScanRevision;
     // Mounting is not "an append I saw": a hint raised before this surface
     // existed must not move a view the user just opened.
     _lastRevealSeq = _store.revealSeq;
     _storeSub = _store.stream.listen((state) {
+      if (_disposed) return;
       // A switch of the playing item is what the "follow on switch" option
       // reacts to. Announced on its OWN, without re-fetching a page: the page
       // resolves the target and fetches only when it actually has to move.
@@ -326,6 +352,7 @@ class PagedScenarioMediaDataSource
     // Tag-view reactivity: entering/exiting a tag view while the queue page
     // is open must swap the rendered list live.
     _tagViewSub = useTagPlayStore().stream.listen((_) {
+      if (_disposed) return;
       if (_tagActive != _lastTagActive) {
         _lastTagActive = _tagActive;
         // The token is mode-dependent (occurrence key vs tag position), so
@@ -338,6 +365,7 @@ class PagedScenarioMediaDataSource
     });
     _lastTagActive = _tagActive;
     _lastCurrentItemToken = _followToken();
+    _revisionSub = this.binding.revisions?.listen(_onBindingRevision);
     _syncTagStatusListener();
     // VM heal reactivity: a duration scan healing its segments republishes
     // the fail map with a new fingerprint — jump back to page 0 so the
@@ -365,12 +393,20 @@ class PagedScenarioMediaDataSource
   TagPlayRepository get _tagRepo => DbModule.tagPlayRepo;
 
   bool get _tagActive =>
+      binding.tagViewEnabled &&
       TagPlayGate.viewSwitchingEnabled &&
       useTagPlayStore().state.activeViewTagId != null;
 
   @override
   void dispose() {
+    _disposed = true;
+    // Invalidate every in-flight fetch: its continuation must not write the
+    // page state or notify after this point.
+    _fetchGeneration++;
     _storeSub?.cancel();
+    _revisionSub?.cancel();
+    _revisionSub = null;
+    binding.dispose();
     _tagViewSub?.cancel();
     _vmFailUnsub?.call();
     _vmFailUnsub = null;
@@ -387,6 +423,7 @@ class PagedScenarioMediaDataSource
     if (active && _tagStatusUnsub == null) {
       final notifier = PlaybackProviderRegistry.tagPlay.tagViewStatus;
       void onStatus() {
+        if (_disposed) return;
         final token = _followToken();
         if (token == _lastCurrentItemToken) return;
         _lastCurrentItemToken = token;
@@ -409,16 +446,12 @@ class PagedScenarioMediaDataSource
     if (_tagActive) {
       return PlaybackProviderRegistry.tagPlay.tagViewStatus.value?.index;
     }
-    // A non-active scenario has no live "playing item" of its own; the active
-    // workspace's occurrence belongs to a different queue and must never drive
-    // this view.
-    if (_store.state.activeScenarioId != scenarioId) return null;
-    final occurrence = _store.state.currentOccurrenceKey;
-    if (occurrence == null) return null;
+    final identity = binding.currentIdentity();
+    if (identity == null) return null;
     // The ROW identity is part of the token: a rule change re-groups the list
     // and moves the playing file under another element without touching the
     // occurrence. See [_followRowGeneration].
-    return (occurrence, _followRowGeneration);
+    return (identity, _followRowGeneration);
   }
 
   /// Row that currently represents the playing item on the LOADED page.
@@ -431,42 +464,32 @@ class PagedScenarioMediaDataSource
     // The tag view publishes its own position and resolves from a tag-owned
     // snapshot, so its row identity is not derived from `_items` here.
     if (_tagActive) return null;
-    final currentKey = _store.state.currentOccurrenceKey;
+    final currentKey = binding.currentIdentity();
     if (currentKey == null) return null;
     for (final item in _items) {
-      if (_rowOwnsOccurrence(item, currentKey)) return item.mediaKey;
+      if (binding.rowOwnsCurrent(item, currentKey)) return item.mediaKey;
     }
     return null;
   }
 
-  /// Whether [item] is the row that represents the playing occurrence
-  /// [currentKey]. A merged row stands for many physical files: when the
-  /// session books a member that is not the row's anchor (a sibling-group
-  /// advance, or a tag hand-off that captured the live segment), the row still
-  /// owns it.
-  bool _rowOwnsOccurrence(EffectivePlaybackItem item, String currentKey) {
-    final itemKey = canonicalOccurrenceKey(
-      item.occurrenceId.storageId,
-      item.occurrenceId.path,
-      item.occurrenceId.occurrenceIndex,
-    );
-    if (currentKey == itemKey) return true;
-    return item.vmChildren.any(
-      (c) => currentKey == '${c.mediaKey}#${c.occurrenceIndex}',
-    );
-  }
-
   /// Re-derives [_followRowKey] after an in-place refresh and bumps the
   /// generation when the playing row's identity actually changed on screen.
+  ///
+  /// Only a same-playing-item re-group counts: a real switch already moved the
+  /// follow token through the occurrence identity, so comparing against the
+  /// previous item's row would double-announce one switch on the next refresh.
   void _refreshFollowRow() {
+    final identity = binding.currentIdentity();
     final next = _resolveFollowRowKey();
-    if (_followRowSeeded &&
+    final samePlayingItem = _followRowSeeded && identity == _followIdentity;
+    if (samePlayingItem &&
         _followRowKey != null &&
         next != null &&
         next != _followRowKey) {
       _followRowGeneration++;
     }
     _followRowSeeded = true;
+    _followIdentity = identity;
     _followRowKey = next;
   }
 
@@ -507,7 +530,8 @@ class PagedScenarioMediaDataSource
   ///
   /// [media_search_data_source] enforces the same gate for the same reason.
   @override
-  bool isItemSelectable(EffectivePlaybackItem item) => !item.virtualMerged;
+  bool isItemSelectable(EffectivePlaybackItem item) =>
+      !binding.vmEnabled || !item.virtualMerged;
 
   /// Desktop right-click reuses the row's trailing actions (see
   /// [getItemTrailingActions]).
@@ -523,6 +547,7 @@ class PagedScenarioMediaDataSource
     /// re-group, and reading it as one would drag the reader back.
     bool refreshFollowRow = false,
   }) async {
+    if (_disposed) return;
     // Claim this fetch. A newer fetch (a user navigation, or a later re-fetch)
     // invalidates this one; it must then return WITHOUT touching `_currentPage`
     // / `_items` / `_isLoading` — the newer owner finishes them.
@@ -552,8 +577,7 @@ class PagedScenarioMediaDataSource
         final end = (start + currentSize).clamp(0, snap.length);
         items = start < snap.length ? snap.items.sublist(start, end) : const [];
       } else {
-        final result = await _store.resolvePageFor(
-          scenarioId,
+        final result = await binding.resolvePage(
           page: targetPage,
           pageSize: currentSize,
         );
@@ -583,8 +607,8 @@ class PagedScenarioMediaDataSource
 
     await _refreshRedundantExplicitKeys();
     // The redundant-key pass awaits the DB; a newer fetch may have claimed the
-    // viewport meanwhile.
-    if (generation != _fetchGeneration) return;
+    // viewport meanwhile, and a dispose invalidates this one entirely.
+    if (_disposed || generation != _fetchGeneration) return;
     _isLoading = false;
     notifyListeners();
   }
@@ -644,6 +668,24 @@ class PagedScenarioMediaDataSource
     await fetchPage(target, pageSize);
   }
 
+  /// Instance-side revisions (see [ScenarioQueueBinding.revisions]).
+  ///
+  /// The foreground publishes none (the scenario store subscription above
+  /// already covers it); the 副音 binding publishes its engine store changes:
+  /// a current-file move repaints, a duration backfill re-resolves the page.
+  void _onBindingRevision(ScenarioQueueRevision revision) {
+    if (_disposed) return;
+    switch (revision) {
+      case ScenarioQueueRevision.identity:
+        final token = _followToken();
+        if (token == _lastCurrentItemToken) return;
+        _lastCurrentItemToken = token;
+        notifyListeners();
+      case ScenarioQueueRevision.rows:
+        unawaited(_refetchKeepingPage('bindingRows'));
+    }
+  }
+
   /// Recomputes [_redundantExplicitKeys] for the just-resolved page.
   ///
   /// Only runs when the page actually shows an explicit row, so an ordinary
@@ -689,18 +731,7 @@ class PagedScenarioMediaDataSource
       if (snap == null || cur == null) return null;
       return snap.indexOfKey(cur.key);
     }
-    // The provider owns the coherent-prefix locate and answers with the DENSE
-    // display position — exactly the number `pageForIndex`,
-    // `rowInCurrentPage` and the leading column work in, so nothing has to be
-    // converted back into some other space first.
-    if (_store.state.activeScenarioId != scenarioId) {
-      // A non-active scenario must locate ITS OWN persisted current item. The
-      // active workspace's item belongs to a different queue and used to
-      // highlight/scroll this row to an unrelated position.
-      return (await _store.currentItemFor(scenarioId))?.virtualIndex;
-    }
-    if (await _store.getCurrentItem() == null) return null;
-    return PlaybackProviderRegistry.scenario.establishCurrentPosition();
+    return binding.currentGlobalIndex();
   }
 
   @override
@@ -761,12 +792,7 @@ class PagedScenarioMediaDataSource
       }
       return true;
     }
-    ScenarioPlaybackActions.playResolvedItem(
-      scenario,
-      store: _store,
-      scenarioId: scenarioId,
-      item: item,
-    );
+    unawaited(binding.playItem(scenario, item));
     return true;
   }
 
@@ -799,26 +825,16 @@ class PagedScenarioMediaDataSource
               entry.key &&
           item.occurrenceId.occurrenceIndex == entry.occurrenceIndex;
     }
-    final currentKey = usePlaybackScenarioStore().select(
-      context,
-      (s) => s.currentOccurrenceKey,
-    );
-    final itemKey = canonicalOccurrenceKey(
-      item.occurrenceId.storageId,
-      item.occurrenceId.path,
-      item.occurrenceId.occurrenceIndex,
-    );
-    // A merged row stands for many physical files: [_rowOwnsOccurrence] is the
-    // single matcher the follow logic also uses, so the highlight and the
-    // "which row moved" decision can never disagree.
+    final currentKey = binding.currentMediaKey(context);
+    // A merged row stands for many physical files: the binding's matcher is the
+    // single rule the follow logic also uses, so the highlight and the "which
+    // row moved" decision can never disagree.
     final isCurrent =
-        currentKey != null && _rowOwnsOccurrence(item, currentKey);
-    if (currentKey != null &&
-        canonicalKey(item.occurrenceId.storageId, item.occurrenceId.path) ==
-            currentKey.split('#').first) {
+        currentKey != null && binding.rowOwnsCurrent(item, currentKey);
+    if (currentKey != null) {
       // CLOSE_DEBUG_LOG
       areaKeyLog.d(
-          'isCurrent candidate item=$itemKey mirror=$currentKey isCurrent=$isCurrent');
+          'isCurrent item=${item.mediaKey} mirror=$currentKey isCurrent=$isCurrent');
     }
     return isCurrent;
   }
@@ -854,9 +870,12 @@ class PagedScenarioMediaDataSource
         ? _currentPage * pageSize + _items.indexOf(item) + 1
         : item.virtualIndex + 1;
     // Preflight-degraded virtual member: yellow mark, still plays as normal.
-    final vmFail = VirtualMediaService.instance.failInfoFor(
-      canonicalKey(item.occurrenceId.storageId, item.occurrenceId.path),
-    );
+    final vmFail = binding.vmEnabled
+        ? VirtualMediaService.instance.failInfoFor(
+            canonicalKey(item.occurrenceId.storageId, item.occurrenceId.path),
+          )
+        : null;
+    final extraLeading = binding.buildItemLeadingExtra(scenario, item);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -890,6 +909,10 @@ class PagedScenarioMediaDataSource
             ),
           ),
         ),
+        if (extraLeading != null) ...[
+          const SizedBox(width: 4),
+          extraLeading,
+        ],
       ],
     );
   }
@@ -904,6 +927,8 @@ class PagedScenarioMediaDataSource
     if (!item.available) {
       return const Chip(text: 'Unavailable', primary: true);
     }
+    final override = binding.buildItemSubtitleOverride(scenario, item);
+    if (override != null) return override;
     final isCurrent = isCurrentItem(scenario, item);
     final fileSize = item.media.maybeMap(
       file: (f) => f.sizeInBytes ?? 0,
@@ -952,7 +977,7 @@ class PagedScenarioMediaDataSource
 
   @override
   bool isItemExpandable(EffectivePlaybackItem item) =>
-      item.virtualMerged && item.vmChildren.length > 1;
+      binding.vmEnabled && item.virtualMerged && item.vmChildren.length > 1;
 
   @override
   bool isItemExpanded(EffectivePlaybackItem item) =>
@@ -1008,6 +1033,10 @@ class PagedScenarioMediaDataSource
       }
       return;
     }
+    if (target == ScenarioSurfaceTarget.background) {
+      unawaited(binding.playItem(context, item));
+      return;
+    }
     ScenarioPlaybackActions.playResolvedItem(
       context,
       store: _store,
@@ -1025,7 +1054,7 @@ class PagedScenarioMediaDataSource
       BuildContext context, EffectivePlaybackItem item) {
     final scenario = usePlaybackScenarioStore().select(
       context,
-      (s) => s.scenarios.where((c) => c.id == s.activeScenarioId).firstOrNull,
+      (s) => s.scenarios.where((c) => c.id == scenarioId).firstOrNull,
     );
     if (scenario == null ||
         scenario.order == PlaybackOrder.shuffled) {
@@ -1072,6 +1101,7 @@ class PagedScenarioMediaDataSource
       }
       if (tagId != null) {
         _tagRepo.tagById(tagId).then((t) {
+          if (_disposed) return;
           if (t != null && t.name != _tagNameCache) {
             _tagNameCache = t.name;
             notifyListeners();
@@ -1222,13 +1252,18 @@ class PagedScenarioMediaDataSource
   Widget? buildTileContent(BuildContext scenario, EffectivePlaybackItem item) =>
       null;
 
-  /// Reactively reads the active scenario definition from the store mirror
+  /// Reactively reads the addressed scenario definition from the store mirror
   /// (source of truth), used by the order menu and dedup button.
   Scenario? _activeScenario(BuildContext context) =>
       usePlaybackScenarioStore().select(
         context,
-        (s) => s.scenarios.where((c) => c.id == s.activeScenarioId).firstOrNull,
+        (s) => s.scenarios.where((c) => c.id == scenarioId).firstOrNull,
       );
+
+  /// Plain mirror read of the addressed scenario (outside build).
+  Scenario? get _surfaceScenario => _store.state.scenarios
+      .where((c) => c.id == scenarioId)
+      .firstOrNull;
 
   @override
   Widget buildSortMenu(BuildContext context) {
@@ -1292,7 +1327,8 @@ class PagedScenarioMediaDataSource
           t.scn_keep_queue_order,
           keepQueueOrder,
           onToggle: () async {
-            await _store.setKeepQueueOrder(!keepQueueOrder);
+            await _store.setKeepQueueOrderFor(scenarioId, !keepQueueOrder);
+            await binding.onSurfaceOrderChanged();
             await fetchPage(0, pageSize);
           },
         ),
@@ -1300,7 +1336,9 @@ class PagedScenarioMediaDataSource
           t.scn_source_internal_first,
           sourceInternalFirst,
           onToggle: () async {
-            await _store.setSourceInternalFirst(!sourceInternalFirst);
+            await _store.setSourceInternalFirstFor(
+                scenarioId, !sourceInternalFirst);
+            await binding.onSurfaceOrderChanged();
             await fetchPage(0, pageSize);
           },
         ),
@@ -1308,7 +1346,8 @@ class PagedScenarioMediaDataSource
           t.scn_dedupe,
           isDedup,
           onToggle: () async {
-            await _store.toggleDuplicatePolicy();
+            await _store.toggleDuplicatePolicyFor(scenarioId);
+            await binding.onSurfaceOrderChanged();
             await fetchPage(0, pageSize);
           },
         ),
@@ -1396,68 +1435,42 @@ class PagedScenarioMediaDataSource
     }
   }
 
+  /// Applies one order/sort choice through the ADDRESSED scenario, then lets
+  /// the binding refresh whatever it mirrors (副音 caches order/seed for
+  /// synchronous reads) and re-reads the page.
   Future<void> _onOrderSelected(ScenarioOrderChoice choice) async {
-    final scenario = _store.state.scenarios
-        .where((c) => c.id == _store.state.activeScenarioId)
-        .firstOrNull;
-
-    if (choice == ScenarioOrderChoice.shuffled) {
-      // Shuffled supports asc/desc like the other items: when already shuffled
-      // a re-click flips the direction (reverse of the shuffled sequence);
-      // otherwise it enables shuffle (forward, asc).
-      if (scenario?.order == PlaybackOrder.shuffled) {
-        await _store.toggleShuffleDirection();
-      } else {
-        await _store.toggleShuffle();
-      }
-      await fetchPage(0, pageSize);
-      return;
-    }
-
-    if (choice == ScenarioOrderChoice.custom) {
-      await _store.setCustomOrder();
-      await fetchPage(0, pageSize);
-      return;
-    }
-
-    // Leaving shuffled back to a concrete order (same source of truth as the
-    // player shuffle button — both write scenario.order).
-    if (scenario?.order == PlaybackOrder.shuffled) {
-      await _store.toggleShuffle();
-    }
-
-    final sortField = scenario?.sortField ?? ScenarioSortField.name;
-    final currentDir = scenario?.sortDirection ?? SortDirection.asc;
-
-    if (choice == ScenarioOrderChoice.original) {
-      // Original asc = the captured first-add sort; re-click toggles to
-      // desc = reversed original order (D3).
-      final original = scenario?.originalSortField;
-      if (original != null) {
-        final direction = sortField == original
-            ? (currentDir == SortDirection.asc
-                ? SortDirection.desc
-                : SortDirection.asc)
-            : SortDirection.asc;
-        await _store.setSort(original, direction);
-      }
-    } else {
-      // filesdb-style: re-clicking the CURRENT field toggles asc/desc; switching
-      // to a different field starts from that field's natural direction (name
-      // A→Z, the numeric axes newest/largest first). The current field is the
-      // underlying scenario.sortField, so every field click responds — and the
-      // menu marks that same field (see [resolveScenarioOrderChoice]).
-      // `shuffled`/`original` returned above, so this row has a field.
-      final target = choice.sortField!;
-      final isCurrent = sortField == target;
-      final direction = isCurrent
-          ? (currentDir == SortDirection.asc
-              ? SortDirection.desc
-              : SortDirection.asc)
-          : target.naturalDirection;
-      await _store.setSort(target, direction);
-    }
+    await _applyOrderChoice(choice);
+    // The write goes straight to the scenario row, so an instance that caches
+    // order/seed for synchronous reads (副音) is stale from here on.
+    await binding.onSurfaceOrderChanged();
     await fetchPage(0, pageSize);
+  }
+
+  /// Test seam for the addressed-scenario order decision.
+  @visibleForTesting
+  Future<void> debugApplyOrderChoice(ScenarioOrderChoice choice) =>
+      _applyOrderChoice(choice);
+
+  Future<void> _applyOrderChoice(ScenarioOrderChoice choice) async {
+    // The ADDRESSED scenario decides what the choice means: the shared queue
+    // renders two instances, so the foreground's active scenario must never
+    // decide the 副音's next order (its shuffled/sequential state differs).
+    final plan = planScenarioOrderChoice(
+      scenario: _surfaceScenario,
+      choice: choice,
+    );
+    switch (plan.op) {
+      case ScenarioOrderOp.toggleShuffle:
+        await _store.toggleShuffleFor(scenarioId);
+      case ScenarioOrderOp.toggleShuffleDirection:
+        await _store.toggleShuffleDirectionFor(scenarioId);
+      case ScenarioOrderOp.setCustomOrder:
+        await _store.setCustomOrderFor(scenarioId);
+      case ScenarioOrderOp.setSort:
+        await _store.setSortFor(scenarioId, plan.field!, plan.direction!);
+      case ScenarioOrderOp.none:
+        break;
+    }
   }
 
   // ── PotPlayer playlist keyboard (PL >) ──
@@ -1506,7 +1519,11 @@ class PagedScenarioMediaDataSource
     switch (action) {
       case PlaylistAction.play:
         if (item == null) return true;
-        ScenarioPlaybackActions.playResolvedItem(
+        if (target == ScenarioSurfaceTarget.background) {
+          await binding.playItem(context, item);
+          return true;
+        }
+        await ScenarioPlaybackActions.playResolvedItem(
           context,
           store: _store,
           scenarioId: scenarioId,
@@ -1518,8 +1535,13 @@ class PagedScenarioMediaDataSource
       case PlaylistAction.sortDescending:
         return _keyboardSetSort(direction: SortDirection.desc);
       case PlaylistAction.sortByFolder:
-        final scenario = _store.activeScenario;
-        await _store.setSourceInternalFirst(!(scenario?.sourceInternalFirst ?? false));
+        final scenario = _surfaceScenario;
+        await _store.setSourceInternalFirstFor(
+            scenarioId, !(scenario?.sourceInternalFirst ?? false));
+        // Same contract as every other order write: an instance that caches
+        // the order (副音) must reload its window, or its rows no longer match
+        // the scenario and identity-checked taps are refused.
+        await binding.onSurfaceOrderChanged();
         await fetchPage(0, pageSize);
         return true;
       case PlaylistAction.sortByName:
@@ -1531,7 +1553,8 @@ class PagedScenarioMediaDataSource
       case PlaylistAction.sortByDate:
         return _keyboardSetSort(field: ScenarioSortField.modifiedAt);
       case PlaylistAction.sortRandom:
-        await _store.shuffleRefresh();
+        await _store.shuffleRefreshFor(scenarioId);
+        await binding.onSurfaceOrderChanged();
         await fetchPage(0, pageSize);
         return true;
       case PlaylistAction.removeSelected:
@@ -1559,6 +1582,7 @@ class PagedScenarioMediaDataSource
           context,
           scenarioId: scenarioId,
           direction: useAppStore().state.defaultPopupDirection,
+          target: target,
         );
         return true;
       case PlaylistAction.closePlaylist:
@@ -1605,9 +1629,9 @@ class PagedScenarioMediaDataSource
     ScenarioSortField? field,
     SortDirection? direction,
   }) async {
-    final scenario = _store.activeScenario;
+    final scenario = _surfaceScenario;
     if (scenario?.order == PlaybackOrder.shuffled) {
-      await _store.toggleShuffle();
+      await _store.toggleShuffleFor(scenarioId);
     }
     final current = scenario?.sortField ?? ScenarioSortField.name;
     final target = field ?? current;
@@ -1615,7 +1639,8 @@ class PagedScenarioMediaDataSource
         (target == current
             ? (scenario?.sortDirection ?? SortDirection.asc)
             : target.naturalDirection);
-    await _store.setSort(target, dir);
+    await _store.setSortFor(scenarioId, target, dir);
+    await binding.onSurfaceOrderChanged();
     await fetchPage(0, pageSize);
     return true;
   }
@@ -1642,7 +1667,7 @@ class PagedScenarioMediaDataSource
         // Await the write: _afterQueueMutation re-reads the content signature
         // below, which is derived from these very rows. A fire-and-forget
         // insert races the refresh and can serve the pre-edit stream.
-        await _store.addExcludeRule(_excludeRule(e,
+        await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
             scope: ExcludeScope.scenario,
             lifetime: ExcludeLifetime.temporary));
       }
@@ -1660,7 +1685,7 @@ class PagedScenarioMediaDataSource
       predicate: (i) => !selectedIds.contains(getItemId(i)),
     );
     for (final e in targets) {
-      await _store.addExcludeRule(_excludeRule(e,
+      await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
           scope: ExcludeScope.scenario, lifetime: ExcludeLifetime.temporary));
     }
     await _afterQueueMutation();
@@ -1674,7 +1699,7 @@ class PagedScenarioMediaDataSource
     );
     if (missing.isEmpty) return;
     for (final e in missing) {
-      await _store.addExcludeRule(_excludeRule(e,
+      await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
           scope: ExcludeScope.scenario, lifetime: ExcludeLifetime.temporary));
     }
     await _afterQueueMutation();
@@ -1710,7 +1735,7 @@ class PagedScenarioMediaDataSource
   /// Save the SystemPlaying workspace (shared by the Save page action and the
   /// `F2` playlist key).
   Future<void> _runSaveScenario(BuildContext context) async {
-    final sys = _store.systemPlayingScenario;
+    final sys = binding.saveWorkspace;
     if (sys == null || !context.mounted) return;
     final result = await showSaveScenarioDialog(context, workspace: sys);
     if (!context.mounted) return;
@@ -1731,9 +1756,9 @@ class PagedScenarioMediaDataSource
   /// Opens the source browser so `Ctrl+I` / `Ctrl+O` can add files/folders.
   void _openAddSource() {
     final b = useScenarioBrowserStore()
-      ..setBrowseSeed(storageId: null, path: null);
+      ..setBrowseSeed(storageId: null, path: null, target: target);
     if (queueOverride) {
-      b.setQueueOverrideMode(ScenarioBrowserMode.browse);
+      b.setQueueOverrideMode(ScenarioBrowserMode.browse, target);
     } else {
       b.setMode(ScenarioBrowserMode.browse);
     }
@@ -1810,6 +1835,7 @@ class PagedScenarioMediaDataSource
           scenarioContext,
           scenarioId: scenarioId,
           direction: useAppStore().state.defaultPopupDirection,
+          target: target,
         ),
       ),
       PageAction(
@@ -1840,16 +1866,17 @@ class PagedScenarioMediaDataSource
         icon: const Icon(Icons.casino_outlined, size: 18),
         label: t.scn_shuffle_refresh,
         onPressed: () async {
-          await _store.shuffleRefresh();
+          await _store.shuffleRefreshFor(scenarioId);
+          await binding.onSurfaceOrderChanged();
           await fetchPage(0, pageSize);
         },
       ),
     ];
 
-    // D19: the Save dialog ALWAYS operates on the systemPlaying workspace row
-    // (never the data source's scenarioId); hide the button defensively when
-    // the workspace row is absent.
-    final sys = _store.systemPlayingScenario;
+    // D19: the Save dialog ALWAYS operates on the addressed instance's
+    // workspace row (never the data source's scenarioId); hide the button
+    // defensively when the workspace row is absent.
+    final sys = binding.saveWorkspace;
     if (sys != null) {
       actions.insert(
         0,
@@ -1942,7 +1969,7 @@ class PagedScenarioMediaDataSource
       icon: const Icon(Icons.remove_circle_outline, size: 16),
       onPressed: (ctx, i) async {
         final e = i as EffectivePlaybackItem;
-        await _store.addExcludeRule(_excludeRule(e,
+        await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
             scope: ExcludeScope.scenario, lifetime: ExcludeLifetime.temporary));
         await _afterQueueMutation();
       },
@@ -1957,7 +1984,7 @@ class PagedScenarioMediaDataSource
         icon: const Icon(Icons.filter_alt_off, size: 16),
         onPressed: (ctx, i) async {
           final e = i as EffectivePlaybackItem;
-          await _store.addExcludeRule(_excludeRule(e,
+          await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
               scope: ExcludeScope.source,
               lifetime: ExcludeLifetime.persistent,
               sourceId: originSourceId));
@@ -1973,7 +2000,7 @@ class PagedScenarioMediaDataSource
       icon: const Icon(Icons.block, size: 16),
       onPressed: (ctx, i) async {
         final e = i as EffectivePlaybackItem;
-        await _store.addExcludeRule(_excludeRule(e,
+        await _store.addExcludeRuleFor(scenarioId, _excludeRule(e,
             scope: ExcludeScope.scenario,
             lifetime: ExcludeLifetime.persistent));
         await _afterQueueMutation();
@@ -1991,7 +2018,9 @@ class PagedScenarioMediaDataSource
     // Multi-window: spawn the neighbour of THIS row in a fresh window. Placed
     // with the media actions (not with the removals) because the outcome is
     // "play a video", like "Open in folder" just below.
-    actions.addAll(_newWindowNeighborActions(item, t));
+    if (binding.policy.allows(ScenarioSurfaceCapability.openInNewWindow)) {
+      actions.addAll(_newWindowNeighborActions(item, t));
+    }
 
     final path = _pathOf(item);
     if (path.isNotEmpty) {
@@ -2063,6 +2092,9 @@ class PagedScenarioMediaDataSource
       fileOf: _revealFileFor,
     ));
 
+    // Instance-owned entries (副音's duration retry) trail the shared ones.
+    actions.addAll(binding.getItemTrailingExtras(scenario, item));
+
     return actions;
   }
 
@@ -2082,7 +2114,7 @@ class PagedScenarioMediaDataSource
         nextLabel: t.keybind_act_open_next_window,
         anchorIndex: item.virtualIndex,
         count: totalItems,
-        wrap: _store.state.activeScenarioRepeat == Repeat.all,
+        wrap: _surfaceScenario?.repeatMode == Repeat.all,
         supported: NewWindowLauncher.isSupported,
         onSelected: (ctx, i, forward) =>
             _openRowNeighborInNewWindow(ctx, i, forward: forward),
@@ -2105,7 +2137,7 @@ class PagedScenarioMediaDataSource
         anchorIndex: anchor.virtualIndex,
         count: totalItems,
         forward: forward,
-        wrap: _store.state.activeScenarioRepeat == Repeat.all,
+        wrap: _surfaceScenario?.repeatMode == Repeat.all,
       );
     } catch (e, st) {
       areaKeyLog.e('row new-window neighbour resolution failed: $e', st);
@@ -2288,7 +2320,7 @@ class PagedScenarioMediaDataSource
         label: t.scn_add_perm_exclude_selected,
         onPressed: (ctx, selected) async {
           for (final item in selected) {
-            await _store.addExcludeRule(_excludeRule(item,
+            await _store.addExcludeRuleFor(scenarioId, _excludeRule(item,
                 scope: ExcludeScope.scenario,
                 lifetime: ExcludeLifetime.persistent));
           }
@@ -2304,8 +2336,10 @@ class PagedScenarioMediaDataSource
   /// Re-validates the current item (B3) and refreshes the page after any
   /// mutation that may have removed the currently playing item.
   Future<void> _afterQueueMutation() async {
-    await _store.bumpPlaybackVersion();
-    await ScenarioPlaybackProvider(store: _store).revalidateCurrent();
+    // The ADDRESSED instance decides what a mutation means for playback:
+    // revalidating the foreground provider on a 副音 mutation advanced an
+    // unrelated instance and never reached the 副音 runtime.
+    await binding.syncAfterQueueMutation();
     // Keep the viewport: a removal must not also rewind the reader to page 1.
     await _refetchKeepingPage('queueMutation');
   }
@@ -2357,19 +2391,20 @@ class PagedScenarioMediaDataSource
     final explicitItems = await _store.getExplicitItems(scenarioId);
     final searchSources = <SearchSource>[
       for (final s in sources)
-        SearchSource(
-          storageId: s.storageId,
-          path: s.path.isEmpty ? null : s.path,
-          // An empty-path folder source is NOT whole-storage: the `directory`
-          // predicate carries recursion, so a non-recursive root source stays
-          // root-level (matching playback, which resolves it to direct
-          // children only). Mapping it to `storage` ignored `recursive`.
-          kind: s.sourceKind == ScenarioSourceKind.file
-              ? MediaSourceKind.file
-              : MediaSourceKind.directory,
-          recursive: s.recursive,
-          scenarioSourceId: s.id,
-        ),
+        if (s.sourceKind != ScenarioSourceKind.tagMembers)
+          SearchSource(
+            storageId: s.storageId,
+            path: s.path.isEmpty ? null : s.path,
+            // An empty-path folder source is NOT whole-storage: the `directory`
+            // predicate carries recursion, so a non-recursive root source stays
+            // root-level (matching playback, which resolves it to direct
+            // children only). Mapping it to `storage` ignored `recursive`.
+            kind: s.sourceKind == ScenarioSourceKind.file
+                ? MediaSourceKind.file
+                : MediaSourceKind.directory,
+            recursive: s.recursive,
+            scenarioSourceId: s.id,
+          ),
     ];
     final searchContext = SearchContext(
       entryContext: SearchEntryContext.scenarioQueue,
@@ -2386,7 +2421,7 @@ class PagedScenarioMediaDataSource
       // Queue-override panel (floating popup / dock): switch the page IN
       // PLACE — the persisted manager mode must stay untouched, and a route
       // swap is impossible in the docked case (queue is not a route).
-      browser.setQueueOverrideMode(ScenarioBrowserMode.search);
+      browser.setQueueOverrideMode(ScenarioBrowserMode.search, target);
     } else {
       browser.setMode(ScenarioBrowserMode.search);
     }

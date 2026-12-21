@@ -243,4 +243,54 @@ void main() {
     expect(wsSources.where((s) => s.path == 'dir').first.recursive, isFalse);
     expect(await DbModule.scenarioRepo.getExplicitItems(wsSys2.id), isEmpty);
   });
+
+  testWidgets(
+      'F-007 a tag source row is explained, never played as an empty folder',
+      (tester) async {
+    await tester.pump(const Duration(milliseconds: 100));
+    final store = usePlaybackScenarioStore();
+    final sys = await store.ensureSystemPlayingScenario();
+    await store.setActiveScenario(sys.id);
+    final tag = await DbModule.tagPlayRepo.createTag(name: 'PlaySelectedTag');
+    await store.addTagSourceFor(sys.id, tagId: tag.id, tagUuid: tag.uuid);
+
+    final ds = PagedScenarioSourcesDataSource(
+      scenarioId: sys.id,
+      embeddedInStoragesDb: true,
+    );
+    addTearDown(ds.dispose);
+    await ds.load();
+    final tagItem = ds.items.firstWhere((i) => i.storageId == '');
+
+    bool? playEnabled;
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Builder(
+        builder: (context) {
+          final play = ds.buildCustomSelectionActions(context).firstWhere(
+              (a) => a.label == 'Play selected items');
+          playEnabled = play.enabledFor?.call({tagItem});
+          return Scaffold(
+            body: Center(
+              child: TextButton(
+                onPressed: () => ds.handleItemTap(context, tagItem),
+                child: const Text('go'),
+              ),
+            ),
+          );
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(playEnabled, isFalse,
+        reason: 'a tag collection has no folder spec to queue');
+
+    await tester.tap(find.text('go'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Tag source'), findsOneWidget,
+        reason: 'the tap explains where the members live instead of opening '
+            'an empty browse');
+  });
 }

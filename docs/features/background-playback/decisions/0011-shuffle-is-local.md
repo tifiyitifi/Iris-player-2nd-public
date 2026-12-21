@@ -3,7 +3,7 @@
 - Date: 2026-10-11
 - Status: accepted
 - Private history: `82784a89`, `73859ef1`, `e5c50ca8`
-- Superseded by: none
+- Superseded by: 0033 (the 副音 workspace now has its own scenario; shuffle is persisted on it)
 
 ## Context
 

@@ -22,9 +22,9 @@ row names the private-history commits that show the pattern.
 
 | ID | Shared input | Readers | Safe change | Source |
 | --- | --- | --- | --- | --- |
-| C1 | Reserved tag membership | tag view, candidate pool, queue window | change the pool only through `BgPoolRevision` | `82784a89`, `e5c50ca8` |
+| C1 | Reserved tag membership | tag view, 副音 queue | announce a burst once (`BgPoolRevision`); the queue re-resolves its own page | `82784a89`, `e5c50ca8` |
 | C2 | Virtual Media overlay | VM resolver, candidate pool | never pass `withVmOverlay: true` in the pool | `6afffc08` |
-| C3 | Scenario resolver | foreground scenarios, candidate pool | the pool calls it with `ignoreScenario: true` | `38062adb`, `82784a89` |
+| C3 | Scenario resolver | foreground scenarios, 副音 queue | page the background workspace through `resolvePageFor`; never call it with `ignoreScenario: true` | `38062adb`, `82784a89`, `D:0026` |
 | C4 | Media identity | duration probe, mapping key, double-play guard | resolve identity in one helper; never compare file names | `0eb10527`, `74fd28ba`, `838c15f9` |
 | C5 | Foreground file | queue start, double-play guard, apply-to-current | exclude at selection, never at membership | `ca09b4fb`, `75ba1cd5` |
 | C6 | Engine lifecycle | gate, keep-warm, shutdown | drive it from state only; register the disposer | `8bf05042`, `c16d70a9` |

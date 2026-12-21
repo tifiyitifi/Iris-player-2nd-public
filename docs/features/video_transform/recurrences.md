@@ -2,19 +2,32 @@
 
 Symptoms and couplings that keep coming back. This is not a changelog.
 
-## The transform leaks into the next video
+## The transform leaks into the next video (or across a restart)
 
-Symptom: a user mirrors one video, opens the next one, and it is still
-mirrored.
+Symptom: a user mirrors one video, opens the next one, and it is still mirrored
+without having asked for it.
 
-Cause: treating the adjustment as a preference (persisted) instead of a viewing
-adjustment, or resetting only on app restart.
+Cause: treating the adjustment as a persisted preference instead of a
+run-scoped mode, or resetting only on app restart. Carrying into the next video
+is INTENTIONAL under the default `always` scope, so the complaint is really
+"the scope is not visible" or "a value survived a restart".
 
-Guard: VT-13/VT-28 and the `syncMediaKey` reset on `VideoTransformStore`. The
-tracker lives on the store, not in a widget `useRef`, so it survives a surface
-remount (backend switch). A first report must not reset (it would clobber a
-state set before the surface mounts); a later DIFFERENT key does, while a
-`null` gap keeps the session.
+Guard: VT-31..VT-35 and the `syncMediaKey` scope branch on
+`VideoTransformStore`. Nothing is persisted, so a restart is always neutral;
+under `once` a different real key resets, while a `null` gap and a same-key
+remount keep the session (VT-28). The scope selector and the panel hint make
+the current mode visible.
+
+## Reset all silently changes the scope
+
+Symptom: the user clears a mistaken mirror and the next video no longer keeps
+the adjustment they had chosen.
+
+Cause: resetting the whole `VideoTransformState` with a fresh default instance,
+which also rewrites the scope.
+
+Guard: VT-35 - `resetAll` uses `copyWith` over the six picture fields and never
+touches `scope`.
 
 ## A paint transform is applied to the wrong layer
 

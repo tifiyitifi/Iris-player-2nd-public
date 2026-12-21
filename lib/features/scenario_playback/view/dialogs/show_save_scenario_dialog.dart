@@ -172,8 +172,14 @@ class _SaveScenarioDialog extends HookWidget {
     final store = usePlaybackScenarioStore();
     // C2 baseline: the prefilled description (also the save-new write value).
     final baseline = useState(_timestamp());
-    final nameController =
-        useTextEditingController(text: store.nextDefaultScenarioName());
+    // The default name of a 副音 save is the ordinary one with the instance
+    // prefix, so the saved row reads as what it is in the shared list.
+    final isBackground = workspace.type == ScenarioKind.background ||
+        workspace.type == ScenarioKind.entryBackground;
+    final defaultName = store.nextDefaultScenarioName();
+    final nameController = useTextEditingController(
+      text: isBackground ? '${t.bg_save_name_prefix}$defaultName' : defaultName,
+    );
     final descriptionController =
         useTextEditingController(text: baseline.value);
     // Reactive mirror of all scenarios (source of truth), no direct DB read.

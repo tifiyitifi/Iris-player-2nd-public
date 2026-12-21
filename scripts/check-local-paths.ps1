@@ -128,6 +128,13 @@ $mediaExtPattern = '\.(mp4|mkv|avi|mov|wmv|flv|m4v|ts|webm|mp3|flac|m4a|wav|srt|
 $downloaderPattern = 'via\s+[A-Z][A-Za-z0-9._-]+'
 $catalogPattern = '\b[A-Z]{2,5}-[0-9]{3,4}\.(mp4|mkv|avi|mov|wmv|flv|m4v|ts|webm)\b'
 
+# A private LAN address in a fixture is a signal, not a verdict: the address
+# itself is a generic example, but the names after it may have been copied from
+# a real library. It only WARNS, and only in test files - the address stays, the
+# tail is what has to be replaced. Samples are assembled in the self-test below
+# so this file does not match itself.
+$privateIpPattern = '\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2[0-9]|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b'
+
 # Files whose very presence in a commit is the leak.
 $dataPattern = '(^\.local_privacy/|^\.ai_knowledge/|^\.opensquilla/|^\.commandcode/|^\.opencode/|(^|/)userdata/|(^|/)portable\.flag$|\.(sqlite|db|wal|shm|journal)$)'
 
@@ -456,6 +463,23 @@ foreach ($case in $mediaTests) {
     }
 }
 
+# Private LAN addresses warn (they never fail), so only the detector is tested.
+$privateIpTests = @(
+    @{ what = 'a private 192.168 address'; text = ('192' + '.168.1.4:8090'); hit = $true },
+    @{ what = 'a private 10 address'; text = ('10' + '.0.0.2'); hit = $true },
+    @{ what = 'a private 172.20 address'; text = ('172' + '.20.0.1'); hit = $true },
+    @{ what = 'a documentation address'; text = ('192' + '.0.2.10'); hit = $false },
+    @{ what = 'a public 172 address'; text = ('172' + '.32.0.1'); hit = $false }
+)
+foreach ($case in $privateIpTests) {
+    $hit = [bool]($case.text -match $privateIpPattern)
+    if ($hit -ne $case.hit) {
+        Write-Host ("FAIL: self-test, {0}: private={1}" -f $case.what, $hit)
+        Write-Host "FAIL: the check itself is broken; fix the private-address pattern before trusting a green run"
+        exit 2
+    }
+}
+
 $problems = New-Object System.Collections.Generic.List[string]
 $warnings = New-Object System.Collections.Generic.List[string]
 
@@ -506,6 +530,7 @@ if ($Message) {
         Write-Host "FAIL: git ls-files failed"
         exit 2
     }
+    $privateFiles = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($file in $tracked) {
         $nameProblem = Find-NameProblem -Name $file
         if ($nameProblem -ne $null) { $problems.Add($nameProblem) }
@@ -521,11 +546,15 @@ if ($Message) {
         $inProse = Test-ProseFile -Name $file
         foreach ($line in (Get-Content -LiteralPath $full -Encoding UTF8)) {
             $number++
+            if ($inTest -and $line -match $privateIpPattern) { [void]$privateFiles.Add($file) }
             foreach ($problem in @(Find-Problems -Where "${file}:${number}" -Text $line -InTest:$inTest -InProse:$inProse)) {
                 if ($problem.Kind -eq 'path') { $warnings.Add($problem.Message) }
                 else { $problems.Add($problem.Message) }
             }
         }
+    }
+    if ($privateFiles.Count -gt 0) {
+        $warnings.Add(("private address in {0} test file(s) - the address is a generic example, confirm the names after it are not real" -f $privateFiles.Count))
     }
     Write-Host ("audit: {0} tracked files, {1} warning(s)" -f $tracked.Count, $warnings.Count)
 } else {
@@ -661,6 +690,7 @@ if ($Message) {
 
     $file = ""
     $number = 0
+    $privateWarned = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($line in ($diff -split "`n")) {
         if ($line -match '^\+\+\+ b/(.+?)\s*$') {
             $file = $Matches[1]
@@ -674,6 +704,11 @@ if ($Message) {
         if ($line -notmatch '^\+' -or $line -match '^\+\+\+') { continue }
         $inTest = Test-FileName -Name $file
         $inProse = Test-ProseFile -Name $file
+        # The address is a generic example; what follows it may not be. Warn
+        # once per file so a touched fixture does not repeat the same line.
+        if ($inTest -and $line -match $privateIpPattern -and $privateWarned.Add($file)) {
+            $warnings.Add("private address in a fixture at ${file}:${number} - the address is a generic example, confirm the names after it are not real")
+        }
         foreach ($problem in @(Find-Problems -Where "${file}:${number}" -Text $line.Substring(1) -InTest:$inTest -InProse:$inProse)) {
             $problems.Add($problem.Message)
         }

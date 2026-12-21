@@ -217,8 +217,12 @@ void main() {
           matching: find.byType(IconButton),
         ),
       );
-      expect(controlBtn.onPressed, isNull,
-          reason: 'routing the bar to a silent engine is what greying prevents');
+      final bool terminal = flags['bgExhausted'] ?? false;
+      expect(controlBtn.onPressed, terminal ? isNull : isNotNull,
+          reason: terminal
+              ? 'the stopRestoreFg terminal hands the pair back'
+              : 'a parked pair stays addressable (ENG-6): the bar may target '
+                  'it while the transport stays with the video');
     });
   }
 
@@ -272,14 +276,15 @@ void main() {
 
     expect(find.byIcon(Icons.play_circle_rounded), findsOneWidget);
     expect(find.byIcon(Icons.stop_circle_rounded), findsNothing);
-    // The runtime rows are inert for a media 副音 does not play.
+    // The runtime rows stay reachable: 副音 is parked, not gone, and the split
+    // keeps the bar able to target it (play/pause remains the video's).
     final controlBtn = tester.widget<IconButton>(
       find.ancestor(
         of: find.byIcon(Icons.settings_input_component_rounded),
         matching: find.byType(IconButton),
       ),
     );
-    expect(controlBtn.onPressed, isNull);
+    expect(controlBtn.onPressed, isNotNull);
   });
 
   testWidgets('a closed gate greys the live-pair rows and the mapping editor',

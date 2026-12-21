@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
+import 'package:iris/features/background_playback/engine/bg_transport_hold.dart';
 import 'package:iris/features/background_playback/model/background_playback_state.dart';
 import 'package:iris/features/background_playback/model/domain/media_ratio.dart';
 import 'package:iris/features/background_playback/model/domain/segment_edit_draft.dart';
@@ -14,11 +16,13 @@ import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart
 import 'package:iris/features/background_playback/model/enum/bg_cross_action.dart';
 import 'package:iris/features/background_playback/model/enum/bg_exhausted_action.dart';
 import 'package:iris/features/background_playback/model/enum/bg_gate_stop_behavior.dart';
+import 'package:iris/features/background_playback/model/enum/bg_pip_anchor.dart';
 import 'package:iris/features/background_playback/model/enum/bg_quick_bar_align.dart';
 import 'package:iris/features/background_playback/model/enum/bg_quick_panel.dart';
 import 'package:iris/features/background_playback/model/enum/bg_queue_sync_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_reactivate_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
+import 'package:iris/features/background_playback/model/enum/bg_split_axis.dart';
 import 'package:iris/features/background_playback/model/enum/bg_step_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_sticky_consume.dart';
 import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
@@ -32,9 +36,13 @@ import 'package:iris/features/background_playback/resolver/vm_tiled_plan.dart';
 import 'package:iris/features/background_playback/services/background_alignment.dart';
 import 'package:iris/features/background_playback/services/background_scenario_pool.dart';
 import 'package:iris/features/background_playback/services/background_sync_logic.dart';
+import 'package:iris/features/background_playback/services/bg_resource_defaults.dart';
+import 'package:iris/features/background_playback/services/bg_surface_layout.dart';
 import 'package:iris/features/background_playback/services/current_foreground_media_key.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/playback/playback_provider.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/meta_settings/data/value_codec.dart';
 import 'package:iris/models/db/db_module.dart';
@@ -50,6 +58,16 @@ import 'package:iris/utils/logger.dart';
 import 'package:iris/utils/path_conv.dart';
 
 final _log = AreaKeyLog(LogKeys.legacyStore);
+
+/// Writes the 副音 scenario's current occurrence.
+///
+/// Attached at startup to the 副音 playback provider, which becomes the single
+/// scenario writer at runtime (ADR 0027). It stays null in store-free tests,
+/// where the store keeps its own direct write.
+typedef ScenarioPositionBookkeeper = Future<void> Function(
+  PlaybackEntry entry, {
+  required int index,
+});
 
 /// State holder of the 副音播放 subsystem.
 ///
@@ -119,6 +137,23 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       await _persistPosition(s,
           focusKey: canonicalKey(file.storageId, occPath));
       if (!AppInstance.isPrimary) return;
+      final bookkeeper = _positionBookkeeper;
+      if (bookkeeper != null) {
+        // ADR 0027: the 副音 playback provider owns scenario-position writes;
+        // this store only mirrors the window it already holds.
+        await bookkeeper(
+          PlaybackEntry(
+            file: file,
+            storageId: file.storageId,
+            path: occPath,
+            key: backgroundMediaKey(file),
+            occurrenceIndex: 0,
+            available: true,
+          ),
+          index: s.queueWindowStart + s.currentIndex,
+        );
+        return;
+      }
       final scenarioId = await _bgScenarioId();
       if (scenarioId == null) return;
       await usePlaybackScenarioStore().setCurrentItemFor(
@@ -128,12 +163,29 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
           path: occPath,
           occurrenceIndex: 0,
         ),
+        // The ordering hint the bounded page read anchors on: the global
+        // position in the current view, never a page-local row.
+        virtualPos: s.queueWindowStart + s.currentIndex,
       );
     } catch (_) {
       // Best-effort: a store-free context (no scenario DB) simply has nowhere
       // to record the position; playback is unaffected.
     }
   }
+
+  /// The scenario-position writer attached at startup (see
+  /// [ScenarioPositionBookkeeper]), or null in store-free tests.
+  ScenarioPositionBookkeeper? _positionBookkeeper;
+
+  /// Hands the scenario-position write to [bookkeeper] (the 副音 playback
+  /// provider). Null restores the store's own write.
+  void attachPositionBookkeeper(ScenarioPositionBookkeeper? bookkeeper) {
+    _positionBookkeeper = bookkeeper;
+  }
+
+  /// Test seam for the delegation above.
+  @visibleForTesting
+  Future<void> debugPersistCurrentOccurrence() => _persistCurrentOccurrence();
 
   /// Writes THIS window's 副音 cursor to the session-scoped position key.
   ///
@@ -221,21 +273,88 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
     }
   }
 
-  /// Mirrors the background scenario's repeat into the bg store's in-memory
-  /// field.
+  /// Mirrors the background scenario's repeat and shuffle into the bg store's
+  /// in-memory fields.
   ///
-  /// `repeat` is a SCENARIO-mechanism concern (per entry), so the scenario is
-  /// authoritative. `shuffle` deliberately is NOT mirrored any more: 副音 keeps
-  /// its OWN shuffle ([BackgroundPlaybackState.shuffleSeed]) so toggling it
-  /// cannot reorder the foreground tag browser of the same tag. Best-effort.
-  Future<void> _syncPrefsFromScenario(String scenarioId) async {
+  /// `repeat`/`order`/seed are SCENARIO-mechanism concerns (per entry), so the
+  /// scenario is authoritative; this store only caches them for synchronous
+  /// reads by the shuffle button and the queue-sync comparison.
+  ///
+  /// One-time upgrade (ADR 0033): the shuffle used to live only in this
+  /// store's KV, so a scenario that is still sequential with no seed adopts
+  /// the cached value (shuffle defaults ON) - an enabled shuffle is never
+  /// silently disabled by the move.
+  ///
+  /// The adoption is guarded by a persisted MARKER, not by "the scenario still
+  /// has its seed": the shared queue menu writes the scenario's order through
+  /// `toggleShuffleFor`, which clears the seed without touching this store, so
+  /// the old inference re-enabled a shuffle the user had just turned OFF. The
+  /// marker is written by the adoption itself and by every explicit shuffle
+  /// choice, so it can only ever run once. Best-effort.
+  Future<void> _syncPrefsFromScenario(String scenarioId,
+      {bool adoptLegacyShuffle = true}) async {
     try {
-      final scenario = await usePlaybackScenarioStore().getScenario(scenarioId);
+      final scenarioStore = usePlaybackScenarioStore();
+      final scenario = await scenarioStore.getScenario(scenarioId);
       if (scenario == null) return;
-      if (state.bgRepeat == scenario.repeatMode) return;
-      set(state.copyWith(bgRepeat: scenario.repeatMode));
+      final scenarioState = await scenarioStore.getState(scenarioId);
+      var order = scenario.order;
+      var seed = scenarioState?.shuffleSeed;
+      if (!adoptLegacyShuffle) {
+        // A write made on the shared queue surface is the user's explicit
+        // choice: retire the one-time adoption for good, or its inference
+        // (sequential + no seed + a cached mirror ON) immediately undoes it.
+        try {
+          await _writeAux(kBgShuffleAdoptedMarker, 'true');
+        } catch (_) {}
+      }
+      final adopted =
+          adoptLegacyShuffle && await _shuffleAdoptionDone();
+      if (adoptLegacyShuffle &&
+          !adopted &&
+          order == PlaybackOrder.sequential &&
+          seed == null &&
+          state.shuffle) {
+        seed = state.shuffleSeed == 0
+            ? (DateTime.now().millisecondsSinceEpoch & 0x7fffffff)
+            : state.shuffleSeed;
+        order = PlaybackOrder.shuffled;
+        set(state.copyWith(shuffle: true, shuffleSeed: seed));
+        await scenarioStore.setOrderFor(scenarioId, order, shuffleSeed: seed);
+        await _writeAux(kBgShuffleAdoptedMarker, 'true');
+      }
+      final shuffled = order == PlaybackOrder.shuffled && seed != null;
+      if (state.bgRepeat == scenario.repeatMode &&
+          state.shuffle == shuffled &&
+          state.shuffleSeed == (seed ?? 0)) {
+        return;
+      }
+      set(state.copyWith(
+        bgRepeat: scenario.repeatMode,
+        shuffle: shuffled,
+        shuffleSeed: seed ?? 0,
+      ));
     } catch (_) {}
   }
+
+  /// Whether the one-time shuffle adoption has already run (or was retired by
+  /// an explicit choice). Read lazily so the marker never blocks startup.
+  Future<bool> _shuffleAdoptionDone() async {
+    if (!MetaSettingsModule.ready) return false;
+    try {
+      final rows = await MetaSettingsModule.loadBgRows();
+      return rows[kBgShuffleAdoptedMarker] != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Refreshes the cached repeat/shuffle from [scenarioId]'s workspace row.
+  ///
+  /// The shared queue surface writes order/seed straight to the scenario, so
+  /// the mirror must be re-read whenever that surface changes the order.
+  Future<void> syncSurfacePrefs(String scenarioId) =>
+      _syncPrefsFromScenario(scenarioId);
 
   /// Starts background playback from a concrete candidate list (never empty).
   /// Default shuffle applies here so the very first 副音 play is random.
@@ -677,6 +796,9 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
 
   void setPlaying(bool playing) {
     if (!state.enabled || !state.gateOpen) return;
+    // A real play ends any step/frame-induced transport hold: from here on the
+    // mirror may follow the pair again.
+    if (playing) BgTransportHold.instance.clear();
     // Only a REAL transport change clears the 虚拟剪播 suspension. A redundant
     // `setPlaying(false)` arrives from mirrors that still re-assert the paused
     // state, and clearing the flag there would silently lose the auto-resume
@@ -715,6 +837,10 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
     // once below. The foreground is never touched; the new file goes through
     // the normal alignment chain (pause + ask when it needs aligning).
     if (state.mappedFile != null) _abandonMappedForUserStep();
+    // A queue move is not a transport decision: keep the mirror from copying
+    // the open-induced pause onto the video. Cleared by the next real play or
+    // explicit user transport.
+    BgTransportHold.instance.raise();
     // User navigation treats Repeat.one like Repeat.all (wrap) — replaying is
     // a natural-completion behavior only.
     final effectiveRepeat =
@@ -884,12 +1010,13 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
 
   Future<void> cycleTarget() async {
     if (!state.enabled || !state.gateOpen) return;
+    // Session-only routing: `controlTarget` is excluded from JSON, so a save
+    // here would serialize the whole queue to KV without changing one byte.
     set(state.copyWith(
       controlTarget: state.controlTarget == ControlTarget.background
           ? ControlTarget.foreground
           : ControlTarget.background,
     ));
-    await save(state);
   }
 
   Future<void> setShowBgVideo(bool value) async {
@@ -897,10 +1024,54 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
     await save(state);
   }
 
-  /// Persists the 副音 video-surface layout choice. Only `fullscreen` has a
-  /// behavior today; `pip`/`split` are stored placeholders (no visual change).
+  /// The one picture-routing action every surface calls.
+  ///
+  /// fullscreen: arm [showBgVideo] and flip which picture is shown (the display
+  /// target). pip/split: toggle the floating 副音 pane - the foreground picture
+  /// never leaves, so the display target would be a dead action there.
+  Future<void> toggleBgPicture() async {
+    if (!state.enabled || !state.gateOpen) return;
+    if (state.bgVideoLayout == BgVideoLayout.fullscreen) {
+      await setShowBgVideo(true);
+      await cycleDisplayTarget();
+    } else {
+      await setShowBgVideo(!state.showBgVideo);
+    }
+  }
+
+  /// Persists the 副音 video-surface layout choice.
   Future<void> setBgVideoLayout(BgVideoLayout value) async {
     set(state.copyWith(bgVideoLayout: value));
+    await save(state);
+  }
+
+  /// Pip anchor cell (see [BgPipAnchor]).
+  Future<void> setBgPipAnchor(BgPipAnchor value) async {
+    set(state.copyWith(bgPipAnchor: value));
+    await save(state);
+  }
+
+  /// Pip window size, clamped to the supported range.
+  Future<void> setBgPipSizePercent(int value) async {
+    set(state.copyWith(
+      bgPipSizePercent:
+          value.clamp(kMinBgPipSizePercent, kMaxBgPipSizePercent),
+    ));
+    await save(state);
+  }
+
+  /// Split orientation (see [BgSplitAxis]).
+  Future<void> setBgSplitAxis(BgSplitAxis value) async {
+    set(state.copyWith(bgSplitAxis: value));
+    await save(state);
+  }
+
+  /// Split primary-pane share, clamped to the supported range.
+  Future<void> setBgSplitPrimaryPercent(int value) async {
+    set(state.copyWith(
+      bgSplitPrimaryPercent:
+          value.clamp(kMinBgSplitPrimaryPercent, kMaxBgSplitPrimaryPercent),
+    ));
     await save(state);
   }
 
@@ -933,13 +1104,23 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
 
   // ── Startup preload (sub_media §1) ──
 
-  /// Toggles the always-present secondary engine (default ON).
+  /// Toggles the always-present secondary engine (default OFF).
   Future<void> setKeepWarmPlayer(bool value) async {
     set(state.copyWith(keepWarmPlayer: value));
     await _writeAux(
       _kAuxKeepWarm,
       ValueCodec.encode(SettingValueType.bool, value),
     );
+    // The marker retires the one-time reset for BOTH flags, so the other
+    // flag's pre-reset row must be rewritten with its effective value: while
+    // the marker was absent the reset IGNORED that row, and leaving it would
+    // resurrect it on the next launch.
+    await _writeAux(
+      _kAuxStartArmed,
+      ValueCodec.encode(SettingValueType.bool, state.startArmed),
+    );
+    // A deliberate choice opts out of the one-time resource reset for good.
+    await _writeAux(kBgResourceDefaultsMarker, 'true');
   }
 
   /// 开机状态: whether the 副音 feature is armed (on, stopped) at launch.
@@ -951,6 +1132,24 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       _kAuxStartArmed,
       ValueCodec.encode(SettingValueType.bool, value),
     );
+    // Same as [setKeepWarmPlayer]: the shared marker makes the untouched
+    // flag's old row authoritative again, so persist its effective value.
+    await _writeAux(
+      _kAuxKeepWarm,
+      ValueCodec.encode(SettingValueType.bool, state.keepWarmPlayer),
+    );
+    await _writeAux(kBgResourceDefaultsMarker, 'true');
+  }
+
+  /// Drops the resident secondary engine (the 副音-menu "彻底关闭后台").
+  ///
+  /// The engine normally stays resident for the session (rebuilding it is the
+  /// black flash), so a release needs an explicit signal: the runtime keys its
+  /// residency latch on [BackgroundPlaybackState.engineReleaseSeq] and builds
+  /// a fresh engine on the next enable. Callers first turn the run and the
+  /// warm preference off; this only publishes the release.
+  Future<void> releaseEngine() async {
+    set(state.copyWith(engineReleaseSeq: state.engineReleaseSeq + 1));
   }
 
   /// What the quick-bar gate / bg stop button does on close (pause vs unload).
@@ -1548,6 +1747,43 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
     await _persistCurrentOccurrence();
   }
 
+  /// Commits one projected slider release: re-pins the pair offset to the
+  /// dropped landing AND moves the queue there, in one state write.
+  ///
+  /// [requestLockTarget] alone leaves the offset untouched, and the projection
+  /// is a pure function of (foreground moment, offset): the bar would spring
+  /// back to the pre-drag landing. Both offset forms are written together so
+  /// the runtime's pin effect re-derives the same virtual value instead of
+  /// overwriting the pin with a stale file-local one.
+  ///
+  /// Returns whether the landing was accepted: false means nothing was
+  /// written (the run is off or the index left the queue), so the caller must
+  /// not keep showing the dropped point.
+  Future<bool> requestProjectedSeek({
+    required int index,
+    required int targetMs,
+    required int fileLocalOffsetMs,
+    required int virtualOffsetMs,
+    required String anchorKey,
+  }) async {
+    if (!state.enabled) return false;
+    if (index < 0 || index >= state.queue.length) return false;
+    set(state.copyWith(
+      currentIndex: index,
+      lockTargetIndex: index,
+      lockSeekTargetMs: targetMs < 0 ? 0 : targetMs,
+      lockSeekSeq: state.lockSeekSeq + 1,
+      bgSystemSeekSeq: state.bgSystemSeekSeq + 1,
+      alignOffsetMs: fileLocalOffsetMs,
+      alignVirtualOffsetMs: virtualOffsetMs,
+      alignOffsetAnchorIndex: index,
+      alignOffsetAnchorKey: anchorKey,
+      alignOffsetSeq: state.alignOffsetSeq + 1,
+    ));
+    await _persistCurrentOccurrence();
+    return true;
+  }
+
   // ── 快速控制栏 (第 3 轮问题 5) ──
 
   Future<void> setQuickBarEnabled(bool value) async {
@@ -1648,7 +1884,7 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
   Future<void> setAutoFocusControl(bool value) async {
     set(state.copyWith(
       autoFocusControl: value,
-      controlTarget: !value && state.bgOwnsControls
+      controlTarget: !value && state.bgUiTarget
           ? ControlTarget.foreground
           : state.controlTarget,
     ));
@@ -1962,6 +2198,10 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
         _log.i('jumpTo: refused — that file is the foreground right now');
         return BgJumpOutcome.refusedForegroundFile;
       }
+      // A refused jump changes nothing, so the transport hold is armed only
+      // here, once the move is certain: arming it earlier suppressed the
+      // fg mirror until the next explicit transport for a no-op.
+      BgTransportHold.instance.raise();
       // Same abandon-latch as [step]: a jump during a mapped segment swaps the
       // 副音 track without a second advance on segment exit.
       if (state.mappedFile != null) _abandonMappedForUserStep();
@@ -2043,6 +2283,8 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
             '$mediaKey — refused');
         return BgJumpOutcome.ignored;
       }
+      // Armed only once the landing is certain (see [jumpTo]).
+      BgTransportHold.instance.raise();
       // ONE set: a sliding jump must never publish the intermediate "new window +
       // OLD index" for a frame (a stream subscriber would read the wrong current
       // file, or a null one when the new window is shorter).
@@ -2267,55 +2509,88 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
   /// Toggles in-list shuffle, anchoring the current file across the reorder so
   /// the jump never surprises the user.
   ///
-  /// 副音's candidate stream IS the reserved 「副音备选」tag's VIEW, but its
-  /// ORDER must not be written into that shared view state: the foreground tag
-  /// browser of the same tag would follow. The shuffle is a background-local
-  /// permutation instead ([BackgroundPlaybackState.shuffleSeed], applied by
-  /// `resolveBackgroundCandidates`), so only 副音's queue/panel reorder.
+  /// The order IS the 副音 scenario's own (`order` + `ScenarioState.shuffleSeed`,
+  /// ADR 0033): the store mirrors it for synchronous reads but never owns it.
+  /// Turning shuffle OFF keeps the seed on the scenario (it is ignored while
+  /// sequential) so the one-time adoption in [_syncPrefsFromScenario] cannot
+  /// re-enable it.
   Future<void> toggleShuffle() async {
     final on = !state.shuffle;
     final seed = on
         ? DateTime.now().millisecondsSinceEpoch & 0x7fffffff
-        : 0;
+        : state.shuffleSeed;
     set(state.copyWith(shuffle: on, shuffleSeed: seed));
+    // An explicit choice retires the one-time adoption for good: from here on
+    // the scenario row is the only authority, even if it looks "unadopted".
+    try {
+      await _writeAux(kBgShuffleAdoptedMarker, 'true');
+    } catch (_) {}
+    final scenarioId = await _bgScenarioId();
+    if (scenarioId != null) {
+      try {
+        await usePlaybackScenarioStore().setOrderFor(
+          scenarioId,
+          on ? PlaybackOrder.shuffled : PlaybackOrder.sequential,
+          shuffleSeed: on ? seed : null,
+        );
+      } catch (_) {}
+    }
     // The order changed, so the window's global offsets are invalidated:
     // re-resolve it while keeping the file that is playing current.
     await _reloadWindowKeepingCurrent();
     await save(state);
   }
 
+  /// The shared queue surface changed the addressed 副音 scenario's order /
+  /// definition. Refresh the cached repeat/shuffle mirror from the scenario row
+  /// and re-resolve the runtime window in the NEW order around the playing file
+  /// (its numeric offsets are only meaningful in the order they were read in).
+  Future<void> onSurfaceOrderChanged(String scenarioId) async {
+    // The shared menu wrote the scenario row directly: that is an explicit
+    // choice, so the legacy adoption must not infer over it.
+    await _syncPrefsFromScenario(scenarioId, adoptLegacyShuffle: false);
+    if (state.enabled && DbModule.isReady) {
+      await _reloadWindowKeepingCurrent();
+      await save(state);
+    }
+  }
+
   /// Re-resolves the queue window from the pool, keeping the file that is
   /// playing current. Used after a scenario-order change (shuffle toggle), where
   /// the window's global offsets are invalidated.
-  Future<void> _reloadWindowKeepingCurrent() async {
-    if (!state.enabled || !DbModule.isReady) return;
-    final cur = currentFile;
-    try {
-      // Centre the page on the file that is playing: the order changed, the
-      // playing item did not. The anchor is the media KEY, never the numeric
-      // index — the index was taken in the OLD order (the whole reason this
-      // reload exists), so centring on it pointed the page at unrelated
-      // content and dropped the playing file onto the page head.
-      final w = await BackgroundScenarioPool.shared.window(
-        aroundKey: cur == null ? null : backgroundMediaKey(cur),
-      );
-      if (w.files.isEmpty) return;
-      final index = BackgroundQueueLogic.pickStartIndex(
-        queue: w.files,
-        preferredKeys: [
-          if (cur != null) backgroundMediaKey(cur),
-          if (w.focusKey != null) w.focusKey!,
-        ],
-        excludedKey: excludedForegroundKey(),
-      );
-      set(state.copyWith(
-        queue: w.files,
-        queueWindowStart: w.start,
-        queueTotal: w.total,
-        currentIndex: index,
-      ));
-    } catch (_) {}
-  }
+  ///
+  /// Runs through [_serializedMove]: it reads the current file, awaits the pool
+  /// page and writes `currentIndex`, so a step/jump landing inside that await
+  /// would otherwise be overwritten by the pre-move anchor (an audible rewind).
+  Future<void> _reloadWindowKeepingCurrent() => _serializedMove(() async {
+        if (!state.enabled || !DbModule.isReady) return;
+        final cur = currentFile;
+        try {
+          // Centre the page on the file that is playing: the order changed, the
+          // playing item did not. The anchor is the media KEY, never the numeric
+          // index — the index was taken in the OLD order (the whole reason this
+          // reload exists), so centring on it pointed the page at unrelated
+          // content and dropped the playing file onto the page head.
+          final w = await BackgroundScenarioPool.shared.window(
+            aroundFile: cur,
+          );
+          if (w.files.isEmpty) return;
+          final index = BackgroundQueueLogic.pickStartIndex(
+            queue: w.files,
+            preferredKeys: [
+              if (cur != null) backgroundMediaKey(cur),
+              if (w.focusKey != null) w.focusKey!,
+            ],
+            excludedKey: excludedForegroundKey(),
+          );
+          set(state.copyWith(
+            queue: w.files,
+            queueWindowStart: w.start,
+            queueTotal: w.total,
+            currentIndex: index,
+          ));
+        } catch (_) {}
+      });
 
   // ── Queue refresh (candidate sources may change while playing) ──
 
@@ -2330,6 +2605,7 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
   Future<void> replaceQueue(
     List<FileItem> candidates, {
     BgQueueWindow? window,
+    bool? autoplayOverride,
   }) async {
     if (!state.enabled) {
       _log.w('replaceQueue: not enabled — ignored');
@@ -2369,7 +2645,9 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       queueTotal: w.total,
       currentIndex: index,
       // The playing file left the pool: stop instead of switching to the head.
-      bgAutoPlay: currentLeftPool ? false : state.bgAutoPlay,
+      // An explicit [autoplayOverride] wins: the caller already decided the
+      // transport for the entry it is feeding.
+      bgAutoPlay: autoplayOverride ?? (currentLeftPool ? false : state.bgAutoPlay),
     ));
     if (currentLeftPool) {
       _log.i('replaceQueue: the playing file left the pool — paused at the '
@@ -2445,19 +2723,19 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
 
   @override
   Future<BackgroundPlaybackState?> load() async {
-    try {
-      final raw = await getKvStore().read(key: _key);
-      final decoded = raw == null
-          ? const BackgroundPlaybackState()
-          : BackgroundPlaybackState.fromJson(json.decode(raw));
-      // Shared prefs first, then this window's own queue/cursor on top.
-      final withPosition = await _mergeSessionPosition(decoded);
-      final merged = await _mergeAuxRows(withPosition);
-      return normalizeLoaded(merged);
-    } catch (e) {
-      _log.e('Error loading BackgroundPlaybackState: $e');
-      return null;
-    }
+    // No catch here: PersistentStore treats a thrown load as FAILED and then
+    // gates every write (including the save on dispose) on that. Swallowing
+    // the error and returning null looked like a successful empty load, so a
+    // transient read/decode error at startup rewrote the persisted blob with
+    // defaults at exit.
+    final raw = await getKvStore().read(key: _key);
+    final decoded = raw == null
+        ? const BackgroundPlaybackState()
+        : BackgroundPlaybackState.fromJson(json.decode(raw));
+    // Shared prefs first, then this window's own queue/cursor on top.
+    final withPosition = await _mergeSessionPosition(decoded);
+    final merged = await _mergeAuxRows(withPosition);
+    return normalizeLoaded(merged);
   }
 
   /// Merges the `bg.*` AUX rows over the KV snapshot.
@@ -2519,6 +2797,24 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       }
     }
 
+    // One-time resource reset (E): installs that predate the on-demand
+    // defaults may hold keepWarm/startArmed ON. While the marker is absent the
+    // stored rows are ignored, so nothing 副音-related runs at launch. No write
+    // here: load() runs while the settings module is still settling, and an
+    // AUX write from inside it deadlocked startup. The setters write the
+    // marker, so a later deliberate opt-in survives.
+    final resourceFlags = bgResourceFlagsAfterReset(
+      markerPresent: rows[kBgResourceDefaultsMarker] != null,
+      keepWarm: ValueCodec.decodeBool(
+        rows[_kAuxKeepWarm],
+        fallback: base.keepWarmPlayer,
+      ),
+      startArmed: ValueCodec.decodeBool(
+        rows[_kAuxStartArmed],
+        fallback: base.startArmed,
+      ),
+    );
+
     return base.copyWith(
       seekLink: seekLink ?? base.seekLink,
       lockLevel: lockLevel ?? base.lockLevel,
@@ -2566,14 +2862,8 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       alignRingAssignment:
           AlignRingAssignment.values.asNameMap()[dialRows[_kAuxAlignRing]] ??
               base.alignRingAssignment,
-      keepWarmPlayer: ValueCodec.decodeBool(
-        rows[_kAuxKeepWarm],
-        fallback: base.keepWarmPlayer,
-      ),
-      startArmed: ValueCodec.decodeBool(
-        rows[_kAuxStartArmed],
-        fallback: base.startArmed,
-      ),
+      keepWarmPlayer: resourceFlags.keepWarm,
+      startArmed: resourceFlags.startArmed,
       gateStopBehavior:
           BgGateStopBehavior.values.asNameMap()[rows[_kAuxGateStopBehavior]] ??
               base.gateStopBehavior,
@@ -2674,6 +2964,10 @@ class BackgroundPlaybackStore extends PersistentStore<BackgroundPlaybackState> {
       fgVolumePercent: fg,
       bgVolumePercent: bg,
       rate: rate,
+      bgPipSizePercent:
+          s.bgPipSizePercent.clamp(kMinBgPipSizePercent, kMaxBgPipSizePercent),
+      bgSplitPrimaryPercent: s.bgSplitPrimaryPercent
+          .clamp(kMinBgSplitPrimaryPercent, kMaxBgSplitPrimaryPercent),
       // Shuffle is on by default. A snapshot without a local seed (a legacy
       // one, whose order used to live in the shared tag view; or a fresh
       // install) gets a RANDOM one, which is what "a random first 副音 play"

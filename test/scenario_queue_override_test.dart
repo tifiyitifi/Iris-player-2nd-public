@@ -17,26 +17,26 @@ void main() {
   group('ScenarioBrowserStore queueOverrideMode', () {
     test('defaults to null (override inactive)', () {
       final store = ScenarioBrowserStore();
-      expect(store.queueOverrideMode, isNull);
-      expect(store.queueOverrideActive, isFalse);
+      expect(store.queueOverrideMode(), isNull);
+      expect(store.queueOverrideActive(), isFalse);
     });
 
     test('setQueueOverrideMode activates and updates the mode', () {
       final store = ScenarioBrowserStore();
       store.setQueueOverrideMode(ScenarioBrowserMode.search);
-      expect(store.queueOverrideActive, isTrue);
-      expect(store.state.queueOverrideMode, ScenarioBrowserMode.search);
+      expect(store.queueOverrideActive(), isTrue);
+      expect(store.queueOverrideMode(), ScenarioBrowserMode.search);
       store.setQueueOverrideMode(ScenarioBrowserMode.sources);
-      expect(store.queueOverrideActive, isTrue);
-      expect(store.state.queueOverrideMode, ScenarioBrowserMode.sources);
+      expect(store.queueOverrideActive(), isTrue);
+      expect(store.queueOverrideMode(), ScenarioBrowserMode.sources);
     });
 
     test('resetQueueOverride deactivates', () {
       final store = ScenarioBrowserStore();
       store.setQueueOverrideMode(ScenarioBrowserMode.sources);
       store.resetQueueOverride();
-      expect(store.queueOverrideActive, isFalse);
-      expect(store.state.queueOverrideMode, isNull);
+      expect(store.queueOverrideActive(), isFalse);
+      expect(store.queueOverrideMode(), isNull);
     });
   });
 
@@ -104,8 +104,8 @@ void main() {
       expect(observer.pushedCount, pushedBefore);
       expect(observer.replacedCount, replacedBefore);
       // Manager renders via the local override (independent from StoragesDb).
-      expect(store.queueOverrideActive, isTrue);
-      expect(store.state.queueOverrideMode, ScenarioBrowserMode.sources);
+      expect(store.queueOverrideActive(), isTrue);
+      expect(store.queueOverrideMode(), ScenarioBrowserMode.sources);
       // One-shot back seed is legacy (floating StoragesDb branch) — unused now.
       expect(store.consumeManagerEnteredFromQueue(), isFalse);
       // Queue-owned manage must NOT pollute persisted manager mode.
@@ -128,3 +128,4 @@ class _NavigatorObserver extends NavigatorObserver {
     replacedCount++;
   }
 }
+

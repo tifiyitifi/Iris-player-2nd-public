@@ -118,6 +118,31 @@ void main() {
       expect(plan.dedupedSources, 1);
     });
 
+    test('a tag source is not a scan target and not counted as dropped', () {
+      final plan = planSourceRefresh(
+        sources: [
+          _source('s1', 'movies', id: 1),
+          ScenarioSource(
+            id: 2,
+            scenarioId: 'scn',
+            storageId: '',
+            path: '',
+            recursive: true,
+            sourceKind: ScenarioSourceKind.tagMembers,
+            tagId: 5,
+            tagUuid: 'u5',
+          ),
+        ],
+        explicitItems: const [],
+        storageById: {'s1': _storage('s1')},
+        nodeWeightByStorage: const {},
+      );
+
+      expect(plan.units.length, 1);
+      expect(plan.dedupedSources, 0,
+          reason: 'a tag source has no storage to scan; it is not a duplicate');
+    });
+
     test('dedupes canonical duplicate rows within a storage', () {
       final plan = planSourceRefresh(
         sources: [

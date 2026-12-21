@@ -24,23 +24,87 @@ import 'package:media_kit/media_kit.dart';
 /// `hr-seek=yes` applies to ABSOLUTE seeks (scrub / dial / resume). A step seek
 /// does NOT go through it: [stepSeekArgs] sets `keyframes` explicitly, which
 /// short-circuits mpv's `hr-seek` selection and keeps the step fast.
+/// The mpv properties IRIS pins, as one pure map.
+///
+/// Shared by BOTH engines (foreground hook and 副音 engine) so the two can
+/// never drift: the secondary runtime used to keep media_kit's defaults
+/// (`hr-seek-framedrop=no`, a 32MiB demuxer cache), which is exactly why
+/// seeking it felt laggy while the foreground was smooth.
+Map<String, String> mpvSeekTuningProperties({
+  required int cacheMaxBytes,
+  required int cacheBackBytes,
+}) {
+  // mpv requires the backward cache to be <= the forward one.
+  final int back =
+      cacheBackBytes > cacheMaxBytes ? cacheMaxBytes : cacheBackBytes;
+  return <String, String>{
+    'hr-seek': 'yes',
+    'hr-seek-framedrop': 'yes',
+    'demuxer-max-bytes': '$cacheMaxBytes',
+    'demuxer-max-back-bytes': '$back',
+  };
+}
+
 Future<void> applyMpvSeekTuning(
   NativePlayer player, {
   required int cacheMaxBytes,
   required int cacheBackBytes,
 }) async {
-  // mpv requires the backward cache to be <= the forward one.
-  final int back =
-      cacheBackBytes > cacheMaxBytes ? cacheMaxBytes : cacheBackBytes;
   try {
-    await player.setProperty('hr-seek', 'yes');
-    await player.setProperty('hr-seek-framedrop', 'yes');
-    await player.setProperty('demuxer-max-bytes', '$cacheMaxBytes');
-    await player.setProperty('demuxer-max-back-bytes', '$back');
+    final properties = mpvSeekTuningProperties(
+      cacheMaxBytes: cacheMaxBytes,
+      cacheBackBytes: cacheBackBytes,
+    );
+    for (final entry in properties.entries) {
+      await player.setProperty(entry.key, entry.value);
+    }
   } catch (_) {
     // A backend without these properties keeps mpv's own defaults; seeking
     // must never break because tuning failed.
   }
+}
+
+/// Clamps a STEP landing into the file-local seek window.
+///
+/// The 副音 view publishes `seekFloorMs` / `seekCeilingMs` under 仅当前 + 高同步
+/// (see `BackgroundPlaybackEngine.asMediaPlayer`): that contract covers EVERY
+/// seek issued through the view, and a plain relative step is one of them. The
+/// step path regressed when it moved from an absolute `seek(position ± delta)`
+/// to a native relative seek, which bypassed the clamp and could park the pair
+/// outside the window (the runtime then pauses 副音 at the edge, so the video
+/// looked stuck while the audio kept its own position).
+///
+/// Null bounds mean "free" and are ignored, so a caller without a window gets
+/// its target back unchanged.
+int clampStepTargetWithinWindow({
+  required int targetMs,
+  int? floorMs,
+  int? ceilingMs,
+}) {
+  var target = targetMs;
+  if (floorMs != null && target < floorMs) target = floorMs;
+  if (ceilingMs != null && target > ceilingMs) target = ceilingMs;
+  return target;
+}
+
+/// Clamps ONE step's signed delta into the same window.
+///
+/// media_kit takes a RELATIVE delta, so the window has to be expressed as one:
+/// clamp the landing, then subtract the base. Keeping both engines on this one
+/// function is what makes the media_kit (delta) and fvp (absolute) step paths
+/// land on the same side of the window.
+int stepDeltaWithinWindow({
+  required int baseMs,
+  required int deltaMs,
+  int? floorMs,
+  int? ceilingMs,
+}) {
+  final int target = clampStepTargetWithinWindow(
+    targetMs: baseMs + deltaMs,
+    floorMs: floorMs,
+    ceilingMs: ceilingMs,
+  );
+  return target - baseMs;
 }
 
 /// Base position (ms) a RELATIVE step must add its delta to, while no step

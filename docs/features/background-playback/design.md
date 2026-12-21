@@ -58,7 +58,8 @@ behaviour.
 
 - The store never calls a player; the engine is driven from state.
 - The candidate pool is never merged through Virtual Media.
-- Shuffle is local; the shared tag view is never reordered.
+- Shuffle is the 副音 scenario's own (`order` + seed); the pool applies no
+  view override and the store only mirrors it for synchronous reads.
 - A membership write is coalesced before it reaches the queue.
 - Overlapping segments resolve by highest `activeSeq`, tie-broken by foreground
   start then id.
@@ -67,20 +68,96 @@ behaviour.
   selection.
 - The pair is in effect only when enabled, gate open, in scope, not exhausted
   and not at a terminal queue end.
+- A source row is written by the sync only in a synchronized mode; a custom
+  workspace is never rewritten by it. Syncing runs only on explicit events;
+  resolving a page, locating a file, sliding the window and saving a position
+  never write source rows (ADR 0042).
 
-## 5. Anti-patterns
+## 5. Two scenario plays
+
+`PlaybackInstance` is a scenario plus a transport: the foreground and 副音 are
+two instances, and the scheduler (alignment, projection, mixing) is the only
+component that talks to both. The user-facing surface is shared:
+
+- `ScenarioSurfaceTarget` addresses an instance; nothing reads the global
+  active scenario directly (scenario-playback ADR 0017).
+- `ScenarioQueueBinding` answers what the shared queue needs from an instance:
+  its page source, current row, follow identity, tap transport, row decoration
+  and save workspace. `ForegroundQueueBinding` keeps the historical behaviour;
+  `BackgroundQueueBinding` pages the 副音 workspace (read-only resolve: the
+  source sync is an explicit event, ADR 0042), marks the engine's audible file
+  (mapped > engine > natural) and jumps through `jumpToOccurrence`.
+- `ScenarioSurfacePolicy` carries the CLOSED capability list. Parity is the
+  default; 副音 closes only VM merge, set-as-active-foreground,
+  open-in-new-window and the storagedb scenario tab (ADR 0034).
+- Source and sync modes live on the 副音 scenario row (ADR 0033). A synced mode
+  makes the source list read-only; loading a scenario switches it to custom.
+- The 副音 runtime is `BackgroundPlaybackStore` + `BackgroundScenarioPool`: no
+  second `ScenarioPlaybackProvider` instance or feed drives it. Its scenario
+  position write goes through the explicit `bookBackgroundCurrentOccurrence`
+  helper attached as the store's bookkeeper (ADR 0043).
+
+### 5.1 Source sync events
+
+`ensureBackgroundPlaybackWorkspace()` only resolves/claims the workspace row.
+`syncBackgroundWorkspaceSources({forceSync})` applies the mode gate and writes
+the mirror only on change, signalling one queue refetch. It is called at
+startup after identity load, on entry/workspace activation, by the source-mode
+actions and explicit refresh, and by the store's foreground source-edit hook
+(`PlaybackScenarioStore.attachSourceRowsChangedHook`, wired in
+`BackgroundPlaybackBootstrap.init`; it syncs only when the edited scenario is
+the current paired foreground workspace).
+
+## 6. Picture layouts
+
+`BackgroundPlaybackVideoSurface` is a dumb positioned renderer: `player.dart`
+resolves ONE `BgSurfaceLayout` (`services/bg_surface_layout.dart`) for both
+pictures and hands the 副音 rect to the surface.
+
+The picture action has ONE owner: `BackgroundPlaybackStore.toggleBgPicture()`
+and the derived `bgPictureShown`. Fullscreen arms `showBgVideo` and flips the
+display target; pip/split toggle `showBgVideo` only. The control-bar menu,
+quick bar and segment-edit panel all call it.
+
+A surface order/definition change goes through
+`BackgroundQueueBinding.onSurfaceOrderChanged`, which
+(`BackgroundPlaybackStore.onSurfaceOrderChanged`) refreshes the repeat/shuffle
+mirror AND re-resolves the runtime window around the playing file in the new
+order; the shared queue menu reports every order/definition toggle there.
+
+- fullscreen: the foreground rect and fit are the historical ones; the 副音
+  picture covers the area while `bgOwnsDisplay` (the display target).
+- pip: the 副音 window is `bgPipSizePercent` of the area per axis, anchored in
+  the `BgPipAnchor` cell with an inset clamped to 8-24 px.
+- split: the usable axis minus a 2 px gap is divided by
+  `bgSplitPrimaryPercent` along `BgSplitAxis` (foreground keeps the primary
+  share).
+- pip/split are driven by `showBgVideo && bgPairInEffect`; degradation keeps
+  one picture (no 副音 picture -> foreground whole; no foreground picture or a
+  < 120 px area -> 副音 whole).
+- The four options are shared-KV fields, clamped on load and on write, and
+  their settings rows are gated on the chosen layout.
+
+## 7. Anti-patterns
 
 - A second boolean that means "armed" and "playing" at once. Use the axes.
-- Writing the resolved shuffle order into the tag view.
+- Writing the resolved shuffle order into the tag view or another scenario's
+  rows (the 副音 workspace's own order is the exception).
 - Re-clamping A/B when the background file is replaced.
 - Advancing the foreground episode from a background completion.
 - Reusing the foreground player for the second track.
+- Calling the source sync from a resolve/read path (ADR 0042).
+- Adding a background provider/feed that claims to drive the 副音 queue
+  (ADR 0043).
 
-## 6. Cross-module boundaries
+## 8. Cross-module boundaries
 
 - `virtual_bg_link.dart` publishes the VM scope override and owns the tiled
   plan; the background module stays VM-agnostic.
-- `TagViewResolver` is called with `withVmOverlay: false` and
-  `ignoreScenario: true`.
-- `PlaybackProviderRegistry` routes navigation through the background router.
+- `TagViewResolver` is called with `withVmOverlay: false`; the 副音 queue
+  itself pages the background scenario through `resolvePageFor` (never
+  `ignoreScenario: true`).
+- `PlaybackProviderRegistry` holds one foreground scenario provider and routes
+  navigation through the background router; the 副音 runtime is store + pool
+  (ADR 0043).
 - The engine registers its disposer with `AppShutdown`.

@@ -5,7 +5,6 @@
   "add_favorite": "添加收藏",
   "add_folder": "添加文件夹",
   "add_ftp_storage": "添加 FTP 存储",
-  "add_local_storage": "添加本地存储",
   "add_storage": "添加存储",
   "add_to_play_queue": "添加到播放队列",
   "add_webdav_storage": "添加 WebDAV 存储",
@@ -24,7 +23,6 @@
   "check_update": "检查更新",
   "checked_new_version": "检查到新版本",
   "close": "关闭",
-  "confirmUpdate": "确认更新",
   "keyboard_form_drag": "拖动以移动",
   "keyboard_form_resize": "拖动以调整宽度",
   "crop": "裁切",
@@ -33,15 +31,12 @@
   "device": "设备",
   "download": "下载",
   "download_and_update": "下载并更新",
-  "download_error": "下载错误",
   "edit": "编辑",
   "edit_folder": "编辑文件夹",
   "edit_ftp_storage": "编辑 FTP 存储",
-  "edit_local_storage": "编辑本地存储",
   "edit_webdav_storage": "编辑 WebDAV 存储",
   "enter_fullscreen": "进入全屏",
   "exit": "退出",
-  "exit_app_back_again": "再次点击返回退出应用。",
   "exit_fullscreen": "退出全屏",
   "experimental": "实验性",
   "favorites": "收藏",
@@ -58,9 +53,7 @@
   "last_modified": "最后修改",
   "light": "亮色",
   "local_storage": "本地存储",
-  "media_file_does_not_exist": "媒体文件不存在",
   "menu": "菜单",
-  "more_options": "更多选项",
   "mute": "静音",
   "name": "名称",
   "network_storage": "网络存储",
@@ -107,7 +100,6 @@
   "stretch": "拉伸",
   "subtitle": "字幕",
   "subtitle_and_audio_track": "字幕 / 音轨 / 虚剪",
-  "subtitle_file_does_not_exist": "字幕文件不存在",
   "system": "系统",
   "test_connection": "测试连接",
   "theme_mode": "主题模式",
@@ -137,23 +129,13 @@
 
   "reuse_last_orientation": "记住上次方向",
   "reuse_last_orientation_description": "关闭后，应用启动时使用默认方向。",
-  "circle_slider_center_action": "圆环中心动作",
   "circle_slider_center_none": "无动作",
   "circle_slider_center_toggle_controls": "显示 / 隐藏控制栏",
   "circle_slider_center_toggle_play_pause": "播放 / 暂停",
   "circle_slider_center_switch_group": "切换底部按钮组",
-  "gesture_backward_10s": "快退 10 秒",
-  "gesture_play_pause": "播放 / 暂停",
-  "gesture_forward_10s": "快进 10 秒",
-  "gesture_brightness": "亮度",
-  "gesture_volume": "音量",
-  "gesture_speed_control": "播放速度",
   "show_gesture_overlay": "手势指引",
-  "gesture_settings": "手势设置",
   "landscape_gesture_profile": "横屏手势",
   "portrait_gesture_profile": "竖屏手势",
-  "landscape_gesture_profile_desc": "控制播放时横屏手势的行为。",
-  "portrait_gesture_profile_desc": "控制播放时竖屏手势的行为。",
   "show_controls_on_play_to_pause": "暂停时显示控制栏",
   "show_controls_on_play_to_pause_description": "从播放变为暂停时自动显示控制栏（经典手势除外）",
   "webdav_host_hint": "主机可以是主机名、域名或 IPv4 地址。\n\nIPv4 地址可用“*”通配，最多两段。\n\n示例：\n• 192.168.1.10\n• 192.168.1.*\n• 192.168.*.*\n• example.com\n\n查找方式：\n• 先重试上次用过的地址，再发现局域网设备，然后以有界并发扫描当前子网（通常几秒）。\n• 只尝试当前网络内可达的主机，命中即停止。",
@@ -167,13 +149,10 @@
   "webdav_testing_host": "正在测试 {host}（{index}/{total}）",
   "webdav_auth_rejected": "已找到主机，但用户名或密码被拒绝。",
   "webdav_no_distinct_host": "未找到独立的主机——另一条目已占用 {host}。",
-  "export_import": "导出 / 导入",
   "export_options": "导出选项",
   "import_options": "导入选项",
   "export_import_app_settings": "应用设置",
   "storage_favorites": "存储 / 收藏",
-  "storage_import_mode": "存储导入模式",
-  "import_append": "追加",
   "import_override": "覆盖",
   "import_override_hint": "关闭则为追加",
   "export_label": "导出",
@@ -182,7 +161,6 @@
   "import_success": "导入成功",
   "export_failed": "导出失败",
   "import_failed": "导入失败",
-  "export_cancelled": "导出已取消",
   "import_cancelled": "导入已取消",
   "import_nothing_selected": "没有选中要导入的内容",
   "export_nothing_selected": "没有选中要导出的内容",
@@ -228,7 +206,6 @@
       "here": {"type": "String"}
     }
   },
-  "transfer_export_pass_required": "导出网络存储必须设置口令",
   "transfer_export_pass_note": "网络存储需口令加密（永不明文）",
   "transfer_export_pass_numeric": "数字口令",
   "transfer_export_pass_custom": "自定义口令",
@@ -324,37 +301,6 @@
   "transfer_audit_clear": "清空",
   "transfer_audit_clear_all": "清空全部",
   "transfer_audit_cleared": "已清空",
-  "playq_search_title": "搜索播放列表",
-  "playq_search_hint": "输入文件名关键词",
-  "playq_search": "搜索",
-  "playq_search_label": "搜索",
-  "playq_search_active": "搜索: {query}（清除）",
-  "@playq_search_active": {
-    "placeholders": {
-      "query": {"type": "String"}
-    }
-  },
-  "playq_add": "添加",
-  "playq_delete": "删除",
-  "playq_delete_title": "删除",
-  "playq_delete_body": "将删除队列中的当前播放项。是否继续？",
-  "playq_sort_title": "排序",
-  "playq_sort_tip": "排序",
-  "playq_sort_asc": "正序",
-  "playq_sort_desc": "反序",
-  "playq_sort_title_field": "按标题",
-  "playq_sort_filename": "按文件名",
-  "playq_sort_ext": "按扩展名",
-  "playq_sort_size": "按大小",
-  "playq_sort_duration": "按时长",
-  "playq_sort_date": "按日期",
-  "playq_sort_shuffle": "乱序",
-  "playq_sort_group_folder": "同目录连续",
-  "playq_move_top": "置顶",
-  "playq_move_up": "上移",
-  "playq_move_down": "下移",
-  "playq_move_bottom": "置底",
-  "playq_remove": "从队列移除",
   "search_play_options_body": "该媒体无法从当前播放场景队列播放。",
   "search_play_file_only": "仅播放该媒体",
   "search_play_folder": "播放其文件夹",
@@ -486,8 +432,6 @@
   "keybind_act_large_seek_forward": "大步前进",
   "keybind_act_huge_seek_backward": "超大步后退",
   "keybind_act_huge_seek_forward": "超大步前进",
-  "keybind_act_fine_seek_backward": "精确后退 1 秒",
-  "keybind_act_fine_seek_forward": "精确前进 1 秒",
   "keybind_act_strict_seek_backward": "严格后退（按步进秒数）",
   "keybind_act_strict_seek_forward": "严格前进（按步进秒数）",
   "keybind_act_seek_step_popover": "调整步进大小",
@@ -532,6 +476,7 @@
   "keybind_act_storages": "存储浏览器",
   "keybind_act_history": "历史面板",
   "keybind_act_more_menu": "更多菜单",
+  "keybind_act_video_transform": "画面调整面板",
   "keybind_act_open_file": "打开文件",
   "keybind_act_open_link": "打开链接",
   "keybind_act_close_playback": "关闭播放",
@@ -627,25 +572,14 @@
   },
   "ed_mode_meta": "元数据模式（可在此回退旧版行为）",
   "ed_mode_legacy": "Legacy 模式（旧版持久化与运行时）",
-  "ed_scope_all": "全部（视频+音频）",
-  "ed_scope_video": "仅视频",
-  "ed_scope_audio": "仅音频",
   "ed_osd_always": "始终显示",
   "ed_osd_hide": "控制栏显示时静默",
-  "ed_osd_single": "单行",
-  "ed_osd_two": "两行",
   "ed_shot_default_mobile": "默认：Pictures/IRIS",
   "ed_shot_default_desktop": "默认：图片目录/IRIS（便携包随包）",
   "gesture_settings_title": "手势区域设置",
   "gesture_settings_profile": "方案",
   "gesture_settings_intent": "手势类型",
-  "gesture_region_edit_title": "编辑手势区域",
-  "gesture_region_edit_subtitle": "拖动分隔线调整区域（≥10%）。\n点选区域可更改其动作。",
   "reset_gesture_layout_title": "重置手势布局",
-  "reset_gesture_layout_subtitle": "恢复手势区域为默认布局",
-  "reset_gesture_layout_default": "默认布局",
-  "reset_gesture_layout_right": "右手布局",
-  "reset_gesture_layout_left": "左手布局",
   "reset": "重置",
   "gesture_profile_default": "默认",
   "reset_gesture_group_profiles": "方案",
@@ -687,12 +621,6 @@
   "title_field_queue_index": "队列序号",
   "title_field_media_name": "媒体名称",
   "title_font_size": "标题字号",
-  "use_classic_title_bar": "使用经典标题栏",
-  "use_classic_title_bar_desc": "显示原始窗口标题栏，而非新的覆盖样式。",
-  "use_legacy_control_bar": "使用旧版控制栏",
-  "use_legacy_control_bar_desc": "在新旧控制栏布局之间切换",
-  "use_legacy_storage_mode": "使用旧版存储模式",
-  "use_legacy_storage_mode_desc": "使用设备持久化存储，而非数据库存储系统",
   "popup_direction": "弹窗方向",
   "popup_direction_left": "从左侧",
   "popup_direction_right": "从右侧",
@@ -705,8 +633,6 @@
 
   "set_slider_type": "滑条类型",
   "set_phone_landscape_controls": "手机横屏控制",
-  "set_snake_fine_window": "微调范围",
-  "set_seek_step_seconds": "步进秒数",
   "set_keyboard_shortcut_scheme": "键盘快捷键方案",
   "set_desktop_control_bar_layout": "桌面控制栏布局",
   "set_group_desktop_hover": "鼠标移动时显示",
@@ -722,8 +648,6 @@
   "set_webdav_scan_mode_legacy": "旧版逐个扫描",
   "set_browse_media_scope": "媒体浏览范围",
   "set_resume_on_startup": "启动时自动续播",
-  "set_sync_legacy_blob": "同步写入旧版存档",
-  "set_metadata_settings_gate": "元数据设置系统",
   "set_warning_dialog_prefs": "警告对话框",
   "set_identity_entries": "自定义桌面条目",
   "set_osd_enabled": "键盘提示浮层",
@@ -805,8 +729,6 @@
   "transfer_audit_log_desc": "查看每次设置导入/导出的时间、加密方式与结果",
   "set_window_fit_mode_desc": "打开视频时把窗口调整为该视频分辨率，或保持当前窗口大小（仅桌面）",
 
-  "set_snake_fine_window_desc": "锚点前后 ± 秒（共用）",
-  "set_seek_step_seconds_desc": "双击、垂直滑动与拨环边角共用的一档步进。该值是最低目标：media-kit 后端落点为最近的关键帧，实际前进量可大于步长（优先播放体验）",
   "set_keyboard_shortcut_scheme_desc": "对齐 PotPlayer 的 Windows 按键。元数据系统关闭时回退 IRIS 经典方案",
   "set_desktop_control_bar_layout_desc": "三行：顶部位置/时长 + 全宽进度条，再加按钮行。元数据系统关闭时回退单行栏",
   "set_warning_dialog_prefs_desc": "选择哪些可恢复的警告可以不再提示。破坏性与错误对话框始终显示",
@@ -815,8 +737,6 @@
   "set_webdav_scan_mode_desc": "通配 IPv4 主机如何解析到具体设备。自动发现会结合当前子网并有界并发；旧版逐个扫描一次只探测一个地址",
   "set_browse_media_scope_desc": "仅列出范围内的媒体；范围外的文件照常保留在库中，但浏览时不可见（仅元数据模式生效）",
   "set_resume_on_startup_desc": "打开应用时自动从上次位置继续播放上次的媒体（仅元数据模式生效；关闭后恢复为暂停状态）",
-  "set_sync_legacy_blob_desc": "元数据模式开启时，同时把每次变更镜像写入旧版安全存储（可随时回滚）",
-  "set_metadata_settings_gate_desc": "以数据库行存储设置（实验性，可回滚）",
   "set_identity_entries_desc": "创建带自定义图标与名称的桌面快捷方式，可选绑定场景 + 标签",
   "set_auto_resize_desc": "窗口随视频比例自动调整大小（仅桌面；全屏/最大化时不调整；便携版默认开启）",
   "set_playlist_panel_mode_desc": "侧边：右侧与视频并列（可拖拽 240–600px）；浮动：居中弹窗。长按列表或点按钮可随时切换",
@@ -855,7 +775,6 @@
       "subAudio": {"type": "String"}
     }
   },
-  "set_circle_slider_center_action_desc": "点击圆心：无动作 / 收起控制栏 / 播放暂停（仅圆弧模式）",
   "set_screen_orientation_desc": "跟随系统 / 强制横竖屏；开启“记住上次方向”时自动回落",
   "set_gesture_profile_desc": "统一手势方案：经典 / 区域左右侧；竖屏固定常规区域",
   "set_virtual_media_desc": "按规则虚拟拼接连续媒体（探测时长/失败段标红；进度条刻度可见）",
@@ -972,8 +891,6 @@
   "dlg_no_media_title": "未找到可播内容",
   "dlg_no_media_message": "所选项目均不在媒体数据库中，是否仍要加入源？",
   "dlg_no_media_confirm": "仍要加入",
-  "dlg_warn_physical_delete_title": "删除文件到回收站前警告",
-  "dlg_warn_physical_delete_desc": "Windows 播放界面按 Shift+Delete 删除当前文件时",
   "dlg_warn_force_append_title": "强制加入无可播内容前警告",
   "dlg_warn_force_append_desc": "所选项目不在媒体库中，仍要加入播放源时",
   "dlg_warn_gesture_cancel_title": "放弃手势编辑前警告",
@@ -1334,7 +1251,6 @@
   "tag_cancel": "取消",
   "tag_create": "创建",
   "tag_save": "保存",
-  "tag_edit_prefix": "编辑",
   "tag_manage_title": "管理 Tag",
   "tag_empty": "还没有 Tag",
   "tag_close": "关闭",
@@ -1519,7 +1435,6 @@
       "count": {"type": "int"}
     }
   },
-  "scn_scan_sources_offline": "不可达——无法扫描",
   "scn_scan_paused": "已暂停",
   "scn_scan_sources_running": "正在更新源 {index}/{total} · {storage}",
   "@scn_scan_sources_running": {
@@ -1641,6 +1556,23 @@
   "lib_sort_created": "创建时间",
   "lib_sort_updated": "更新时间",
   "lib_sort_tip": "排序",
+  "tag_lib_title": "标签",
+  "tag_lib_entry_subtitle": "{count} 个标签",
+  "@tag_lib_entry_subtitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "tag_lib_count": "{count} 个项目",
+  "@tag_lib_count": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "tag_lib_play_tag": "播放整个标签",
+  "tag_lib_sort_tag_added": "加入标签时间",
+  "tag_lib_empty": "暂无标签。",
+  "tag_lib_add_as_source": "添加标签为源",
   "lib_recursive": "递归",
   "lib_direct_only": "仅直接",
   "lib_play_folder": "播放当前目录",
@@ -1786,6 +1718,19 @@
   "gest_edit_regions": "编辑分区",
   "gest_reset": "重置",
   "gest_confirm": "确定",
+  "gesture_region_sheet_title": "区域设置",
+  "gesture_region_action_section": "功能",
+  "gesture_region_tap_guard": "双击后忽略单击",
+  "gesture_region_tap_guard_hint": "此区域内，双击后的 {duration}内，单击将被忽略。",
+  "gesture_region_tap_guard_zero": "时长不能为 0，至少 1 秒。",
+  "guide_tap_guard_label": "双击后 {duration}内单击无效",
+  "duration_hms": "{h} 小时 {m} 分 {s} 秒",
+  "duration_hm": "{h} 小时 {m} 分",
+  "duration_hs": "{h} 小时 {s} 秒",
+  "duration_h": "{h} 小时",
+  "duration_ms": "{m} 分 {s} 秒",
+  "duration_m": "{m} 分钟",
+  "duration_s": "{s} 秒",
   "sld_title": "侧滑面板设置",
   "sld_mode_label": "控制条布局",
   "sld_mode_normal": "普通 · 底部整条",
@@ -1843,6 +1788,17 @@
   "sld_action_play_pause": "播放/暂停",
   "sld_action_switch_group": "切换按钮组",
   "set_group_center_zone": "中心点按扇区",
+  "set_group_screenshots": "截图",
+  "settings_search_hint": "搜索设置",
+  "settings_search_empty": "没有匹配的设置",
+  "settings_group_items": "{count} 项",
+  "@settings_group_items": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "center_zone_inward": "向内（朝屏幕中心）",
   "center_zone_outward": "向外（朝屏幕边缘）",
   "center_zone_top": "中上",
@@ -1857,8 +1813,6 @@
   "control_group_button_tip": "切换底部控制组",
   "screen_lock_lock": "锁定屏幕",
   "screen_lock_unlock": "解锁",
-  "control_group_playback": "播放控制组",
-  "control_group_background": "副音控制组",
   "phone_mode_normal": "普通控制",
   "phone_mode_right": "右侧控制",
   "phone_mode_left": "左侧控制",
@@ -1914,7 +1868,13 @@
   "menu_screenshot": "截存当前帧",
   "menu_video_transform": "画面调整",
   "video_transform_panel_title": "画面调整",
-  "video_transform_session_hint": "仅本次播放有效，切换视频后自动恢复。",
+  "video_transform_scope": "生效范围",
+  "video_transform_scope_once": "仅当次",
+  "video_transform_scope_always": "一直",
+  "video_transform_hint_once": "仅本次播放有效，切换视频后自动恢复。",
+  "video_transform_hint_always": "切换视频后继续生效，直到手动重置（仅本次运行）。",
+  "video_transform_help_title": "关于画面调整",
+  "video_transform_help_body": "只影响显示，不改变文件。生效范围决定切换视频后是否保留调整。桌面快捷键：Alt + V（默认，可在 设置 → 键盘 中修改）。截图会按当前方向保存。",
   "video_transform_orientation": "方向",
   "video_transform_rotation": "旋转",
   "video_transform_flip_horizontal": "水平镜像",
@@ -1932,12 +1892,6 @@
   "@video_transform_reset_item": {
     "placeholders": {
       "label": {"type": "String"}
-    }
-  },
-  "menu_fine_tune": "微调范围：±{sec}秒",
-  "@menu_fine_tune": {
-    "placeholders": {
-      "sec": {"type": "int"}
     }
   },
   "jump_overflow_body": "输入 {input} 超出总时长 {total}。\n跳转到 {target}（片尾前 1 秒）？",
@@ -2104,12 +2058,6 @@
   "lib_info_recursive_totals_value": "{media} 个媒体、{dirs} 个目录、{total} 个条目",
   "lib_add_to_library": "添加到媒体库",
   "lib_info_files": "文件",
-  "lib_info_selected_items": "已选：{count} 项",
-  "@lib_info_selected_items": {
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
   "lib_added_sources": "已向媒体库添加 {count} 个源",
   "@lib_added_sources": {
     "placeholders": {
@@ -2431,8 +2379,6 @@
   "dock_playlist": "播放列表",
   "dock_tip_docked": "当前：侧边停靠 · 点击切换为浮动",
   "dock_tip_floating": "当前：浮动 · 点击切换为侧边停靠",
-  "dock_stay_open": "保持列表打开",
-  "dock_close_on_play": "播放后关闭",
   "dock_tip_docked_full": "当前：侧边停靠（右侧与视频并列，可拖拽调宽）· 点击切换为浮动弹窗（{hint}）",
   "@dock_tip_docked_full": {
     "placeholders": {
@@ -2739,10 +2685,6 @@
   "set_tag_play_view_stack": "启用「上一视图」返回行",
   "set_tag_play_view_stack_desc": "切换 Tag 时显示「上一视图」行，可返回上一个 Tag。默认关闭——单选圈已显示当前选中的 Tag，无需回退。",
   "group_tag_play": "Tag 播放",
-  "seed_temp_name": "临时标记",
-  "seed_temp_desc": "30 分钟回切 · 6 小时过期删除",
-  "seed_perm_name": "永久收藏",
-  "seed_perm_desc": "永久收藏 · 回切永久",
   "tag_gate_meta_body": "Tag 功能仅在元数据设置模式（meta-driven）下可用。\n请在 设置 中开启「使用元数据设置」。",
   "tag_gate_scenario_body": "Tag 视图切换仅在情景驱动播放模式下可用。\n请在 设置 中开启「使用情景驱动播放」。",
   "portable_fallback_title": "便携模式不可用",
@@ -2912,7 +2854,6 @@
       "sec": {"type": "int"}
     }
   },
-  "play_gesture_layout": "手势布局",
   "scan_reminder_title": "重扫提醒窗口",
   "scan_reminder_body": "目录距上次完整扫描超过该时间后，播放前会提醒重新扫描。\n设为 0 可关闭提醒。",
   "scan_reminder_over": "超过",
@@ -2922,36 +2863,34 @@
   "menu_background_playback": "副音播放",
   "bg_gate_meta_body": "副音播放仅在元数据设置模式（meta-driven）下可用。\n请在 设置 中开启「使用元数据设置」。",
   "bg_no_candidates_body": "还没有可用的副音候选。\n请先给一些视频打上「副音备选」标签，再重新启动副音播放。",
-  "bg_target_foreground": "前台视频",
-  "bg_target_background": "副音",
-  "bg_close_tooltip": "关闭副音播放",
-  "bg_previous": "上一首",
-  "bg_play_pause": "播放 / 暂停",
-  "bg_next": "下一首",
-  "bg_shuffle_tooltip": "随机播放",
-  "bg_rate_label": "播放速度",
-  "bg_show_video": "显示副音画面",
   "bg_foreground_volume": "前台音量",
   "bg_background_volume": "副音音量",
-  "bg_refresh_candidates": "重新载入副音候选",
   "bg_queue_title": "副音播放队列",
   "bg_queue_empty": "暂无副音候选。请先给视频打上“副音备选”标签，再开启副音播放。",
+  "bg_save_name_prefix": "副音 ",
+  "bg_source_mode_menu": "来源集合",
+  "bg_source_mode_tag_only": "仅标签",
+  "bg_source_mode_tag_and_foreground": "标签 + 前台",
+  "bg_source_mode_foreground_only": "仅前台",
+  "bg_source_mode_custom": "自选",
+  "bg_source_sync_auto": "自动刷新",
+  "bg_source_sync_manual": "手动刷新",
+  "bg_source_sync_now": "同步刷新",
+  "bg_source_switch_to_custom": "切换为自选",
+  "bg_source_load_scenario": "加载场景",
+  "bg_source_load_confirm_title": "把场景加载到副音？",
+  "bg_source_load_confirm_body": "「{name}」会替换副音的来源集合，并切换为自选。",
+  "bg_source_mode_confirm_title": "切换来源集合？",
+  "bg_source_mode_confirm_sync": "同步会改写副音场景的来源列表。继续？",
   "bg_panel_toggle": "副音控制面板",
-  "bg_panel_minimize": "折叠",
-  "bg_panel_expand": "展开",
   "bg_title_bar_sub": "副音 ▸ {name}",
   "@bg_title_bar_sub": {
     "placeholders": {
       "name": {"type": "String"}
     }
   },
-  "bg_rate_locked": "倍速已锁定跟随前台视频——请到 设置 关闭锁定后调整",
   "set_group_background_playback": "副音播放",
   "bg_menu_tooltip": "副音播放",
-  "bg_scope_on_current": "开启副音（仅当前）",
-  "bg_scope_off_current": "关闭副音（仅当前）",
-  "bg_scope_on_all": "开启副音（全部）",
-  "bg_scope_off_all": "关闭副音（全部）",
   "bg_display_to_bg": "显示副音画面",
   "bg_display_to_fg": "显示前台画面",
   "bg_control_to_bg": "控制副音",
@@ -3030,6 +2969,10 @@
   "bg_queue_sync_rebuild": "重建列表",
   "bg_queue_sync_append": "仅响应新增",
   "bg_queue_same_file_title": "前景正在播放该视频",
+  "bg_preview_virtual_row_title": "副音只播放单文件",
+  "bg_preview_virtual_row_body": "该行合并了多个文件。请展开该行，再选择其中一个文件作为副音播放。",
+  "bg_preview_not_in_queue_title": "不在副音列表中",
+  "bg_preview_not_in_queue_body": "该文件当前不属于副音的来源集合，无法作为副音播放。请先添加或刷新它的来源。",
   "bg_queue_same_file_body": "这个视频就是前景正在播放的那一个，不能同时作为副音播放。它会保留在列表里，等你切到别的视频后即可使用。若要允许同时播放，请开启『允许前景与副音同一文件』。",
   "bg_duration_unknown": "时长未知",
   "bg_duration_probing": "正在读取时长…",
@@ -3043,7 +2986,6 @@
       }
     }
   },
-  "bg_duration_network": "网络存储不探测时长",
   "bg_duration_retry": "重新读取时长",
   "bg_duration_unknown_body": "尚未取得「{name}」的时长，副音暂时无法与视频对齐。网络存储不会自动探测。",
   "@bg_duration_unknown_body": {
@@ -3053,10 +2995,8 @@
       }
     }
   },
-  "bg_align_update_to_current": "更新到当前",
   "bg_align_auto_pause_label": "对齐副音播完前先询问",
   "bg_align_auto_pause_desc": "对齐后副音剩余时间少于该值时，弹出对齐窗口。结束动作为『继续播放下一首副音』时自动续播、不再弹出。",
-  "bg_align_auto_pause_off": "关闭",
   "bg_align_button": "对齐方式",
   "bg_align_auto_pause_seconds": "{seconds} 秒",
   "@bg_align_auto_pause_seconds": {
@@ -3101,24 +3041,19 @@
   "set_bg_exhausted_action_desc": "用于『单一视频内副音先播完』（与作用范围无关）：接队列中的下一首副音，按副音列表循环，保证始终有副音；或暂停副音并恢复视频原音。",
   "set_bg_queue_sync_mode": "新加入音库 tag 的视频",
   "set_bg_queue_sync_mode_desc": "运行中的副音列表是开启副音时解析出的一个窗口，之后才打 tag 的视频要等列表更新才会出现。重建在列表发生变化（重排、移除或新增）时重新读取来源并保留正在播放的视频；仅响应新增则只在新视频加入时重建同一个窗口（同样保留正在播放的视频，绝不物化整个大列表）。仅在副音运行中生效。",
-  "bg_switch_on": "开启副音",
-  "bg_switch_off": "关闭副音",
   "bg_gate_play": "对当前视频播放副音",
   "bg_gate_stop": "对当前视频停止副音（功能保持开启）",
   "bg_gate_fake_cut": "该视频正在虚拟剪播，副音已暂停",
   "bg_blocked_by_fake_cut_body": "当前视频正在虚拟剪播，虚拟剪播接管了副音要对齐的时间轴。离开该视频后副音会自动恢复。",
   "bg_feature_on": "开启副音功能",
   "bg_feature_off": "关闭副音功能",
-  "bg_apply_on_current": "对当前视频使用副音",
-  "bg_apply_off_current": "对当前视频不使用副音",
   "bg_no_current_media_body": "当前没有正在播放的视频，无法对当前视频使用副音。",
   "bg_quick_panel_drag": "拖动调整位置",
-  "bg_scope_button": "作用范围",
-  "bg_scope_dialog_title": "副音作用范围",
+  "bg_scope_button": "副音生效范围",
   "bg_scope_current_only": "仅当前",
   "bg_scope_current_only_desc": "只对当前播放的视频使用副音；切走后暂停副音，功能保持开启。",
-  "bg_scope_smart": "智能",
-  "bg_scope_smart_desc": "新打开的视频默认关闭；但已保存副音配对的视频会自动开启（已保存副音自动播放）。",
+  "bg_scope_smart": "当前（会话级）+ 已保存配对的视频（数据库）",
+  "bg_scope_smart_desc": "当前视频（本次会话）以及数据库中已保存副音配对的视频；后者会自动开启副音。",
   "bg_scope_all": "全部",
   "bg_scope_all_desc": "切换视频时副音继续播放自己的列表。",
   "bg_scope_persist": "跨重启保存",
@@ -3211,7 +3146,7 @@
   "dlg_warn_app_overview_title": "IRIS 功能导览",
   "dlg_warn_app_overview_desc": "首次启动的功能导览；可随时从「设置 → 关于」重新打开",
   "set_bg_auto_focus": "开启副音时先切换控制权",
-  "set_bg_auto_focus_desc": "开启副音后，控制栏、快捷键与手势改为操作副音而非视频（以蓝色外框标记）。关闭则仍控制视频",
+  "set_bg_auto_focus_desc": "默认关闭：控制栏、快捷键与手势仍操作视频。开启后，副音启动时改为操作副音（以蓝色外框标记）",
   "set_bg_seek_link": "进度联动",
   "set_bg_seek_link_desc": "联动：任一侧跳转都会带动另一侧。完全独立：两个播放器互不影响",
   "set_bg_use_saved_mapping": "自动使用已保存的映射",
@@ -3231,104 +3166,32 @@
   "set_bg_allow_same_file": "允许同一文件双开",
   "set_bg_allow_same_file_desc": "允许同一个物理视频在前台与副音同时播放（默认关闭——副音队列会跳过与前台相同的文件）",
   "set_bg_video_layout": "副音画面布局",
-  "set_bg_video_layout_desc": "全屏：控制目标为副音时画面切到副音视频。画中画与分屏为占位选项，尚未实现",
+  "set_bg_video_layout_desc": "全屏：控制目标为副音时画面切到副音视频。画中画：副音画面浮在视频上方；分屏：两路画面共享播放区域",
   "bg_layout_fullscreen": "全屏",
-  "bg_layout_pip": "画中画（即将推出）",
-  "bg_layout_split": "分屏（即将推出）",
-  "bg_src_kind_tag": "标签",
-  "bg_src_kind_path": "目录",
-  "bg_src_kind_file": "文件",
-  "bg_src_kind_path_and_tag": "目录+标签",
-  "bg_src_field_tag": "标签",
-  "bg_src_field_storage": "存储 ID",
-  "bg_src_field_path": "路径",
-  "bg_src_field_path_hint": "该存储内的规范路径（需已扫描）",
-  "bg_src_field_name": "显示名（可选）",
-  "bg_src_kind_directory": "目录",
-  "bg_src_builtin_name": "音库纯 tag 源",
-  "bg_src_builtin_desc": "内置默认源——保留 tag「副音备选」的全部成员",
-  "bg_src_auto_dedupe": "自动去重",
-  "bg_src_auto_dedupe_desc": "同一文件被多个来源匹配时只保留一次（默认关闭——重复由你自行处理）",
-  "bg_src_refresh_now": "立即更新",
-  "bg_src_refresh_idle_body": "副音未在播放——当前无需更新，音源改动将在下次启动副音时生效。",
-  "bg_src_banner_fallback_title": "没有激活的来源",
-  "bg_src_banner_fallback_body": "所有来源规则都已关闭，将自动改用内置「音库纯 tag 源」。",
-  "bg_src_banner_refresh_body": "来源规则的改动仅在点「立即更新」或关闭再重开副音后生效。",
-  "bg_src_edit": "编辑",
-  "bg_src_duplicate": "复制",
-  "bg_src_delete": "删除",
-  "bg_src_pin": "置顶（优先显示）",
-  "bg_src_unpin": "取消置顶",
-  "bg_src_enabled": "已启用",
-  "bg_src_field_description": "描述",
-  "bg_src_field_kind": "来源方式",
-  "bg_src_field_sort": "排序",
-  "bg_src_field_direction": "方向",
-  "bg_src_field_tag_filter": "按 tag 过滤",
-  "bg_src_field_filter_tag": "过滤 tag",
-  "bg_src_pick_dir": "选择目录",
-  "bg_src_add_dir": "添加目录路径",
-  "bg_src_sort_tag_added": "标签添加时间",
-  "bg_src_sort_name": "名称",
-  "bg_src_sort_path": "路径",
-  "bg_src_sort_duration": "时长",
-  "bg_src_sort_modified": "修改时间",
-  "bg_src_sort_size": "大小",
-  "bg_src_new_rule": "新建来源规则",
-  "bg_src_edit_rule": "编辑来源规则",
-  "bg_src_delete_title": "删除规则",
-  "bg_src_delete_body": "确定删除「{name}」？",
-  "@bg_src_delete_body": {
-    "placeholders": {
-      "name": {"type": "String"}
-    }
-  },
-  "bg_src_copy_name": "{name}（副本）",
-  "@bg_src_copy_name": {
-    "placeholders": {
-      "name": {"type": "String"}
-    }
-  },
-  "bg_src_builtin_locked": "内置规则，不可删除",
-  "bg_src_dir_count": "{n} 个目录",
-  "@bg_src_dir_count": {
-    "placeholders": {
-      "n": {"type": "int"}
-    }
-  },
-  "bg_src_pattern_count": "{n} 个条件",
-  "@bg_src_pattern_count": {
-    "placeholders": {
-      "n": {"type": "int"}
-    }
-  },
-  "bg_src_summary_tag": "标签 · {tag}",
-  "@bg_src_summary_tag": {
-    "placeholders": {
-      "tag": {"type": "String"}
-    }
-  },
-  "bg_src_summary_dir": "{mode} · {scope}",
-  "@bg_src_summary_dir": {
-    "placeholders": {
-      "mode": {"type": "String"},
-      "scope": {"type": "String"}
-    }
-  },
-  "bg_src_summary_dir_tag": "{mode} · {scope} · 过滤标签 {tag}",
-  "@bg_src_summary_dir_tag": {
-    "placeholders": {
-      "mode": {"type": "String"},
-      "scope": {"type": "String"},
-      "tag": {"type": "String"}
-    }
-  },
-  "bg_src_summary_file": "文件 · {path}",
-  "@bg_src_summary_file": {
-    "placeholders": {
-      "path": {"type": "String"}
-    }
-  },
+  "bg_layout_pip": "画中画",
+  "bg_layout_split": "分屏",
+  "set_bg_pip_anchor": "画中画位置",
+  "set_bg_pip_anchor_desc": "副音小窗在播放区域内的位置",
+  "set_bg_pip_size": "画中画大小",
+  "set_bg_pip_size_desc": "小窗占播放区域的百分比",
+  "set_bg_split_axis": "分屏方向",
+  "set_bg_split_axis_desc": "左右并排或上下堆叠",
+  "set_bg_split_primary": "分屏比例",
+  "set_bg_split_primary_desc": "前台画面占比，副音取剩余部分",
+  "bg_pip_anchor_top_left": "左上",
+  "bg_pip_anchor_top_center": "上中",
+  "bg_pip_anchor_top_right": "右上",
+  "bg_pip_anchor_center_left": "左中",
+  "bg_pip_anchor_center": "居中",
+  "bg_pip_anchor_center_right": "右中",
+  "bg_pip_anchor_bottom_left": "左下",
+  "bg_pip_anchor_bottom_center": "下中",
+  "bg_pip_anchor_bottom_right": "右下",
+  "bg_split_axis_horizontal": "左右",
+  "bg_split_axis_vertical": "上下",
+  "bg_surface_show": "显示副音画面",
+  "bg_surface_hide": "隐藏副音画面",
+  "bg_source_refresh_idle_body": "副音未在播放——当前无需更新，音源改动将在下次启动副音时生效。",
   "bg_mapping_missing_title": "映射文件不可用",
   "bg_mapping_missing_body": "该映射段保存的副音文件缺失或未扫描：{name}。已改用自然副音播放。",
   "@bg_mapping_missing_body": {
@@ -3345,59 +3208,15 @@
   },
   "bg_mapping_button": "时间轴映射",
   "bg_ignore_saved_mapping": "忽略已保存",
-  "bg_mapping_use": "使用映射",
-  "bg_mapping_ignore_no_bg": "忽略静音段",
-  "bg_mapping_segment_play": "播放文件",
-  "bg_mapping_segment_silence": "不使用副音",
-  "bg_mapping_range_warning": "该段时长比超出支持的 0.5x–2.0x 范围，靠近段边界时对齐可能漂移。",
-  "bg_editor_empty": "该视频还没有映射段。添加一段可在指定窗口内用映射副音替代自然副音。",
-  "bg_editor_add": "添加映射段",
-  "bg_editor_current_bg": "当前播放",
-  "bg_editor_fg_range": "前台视频 (A) 区间",
-  "bg_editor_bg_range": "副音 (B) 区间",
-  "bg_editor_pick_fg": "取前台进度",
-  "bg_editor_pick_bg": "取副音进度",
-  "bg_editor_bg_file": "副音文件",
-  "bg_editor_no_bg_options": "当前没有可用的副音文件——请先启动副音播放或刷新候选。",
-  "bg_editor_bad_range": "区间无效——结束必须晚于开始。",
-  "bg_editor_conflict_title": "映射段重叠",
-  "bg_editor_conflict_body": "该区间与已有段重叠，请选择处理方式：",
-  "bg_editor_keep_front": "只保留新区间的前半段",
-  "bg_editor_keep_back": "只保留新区间的后半段",
-  "bg_editor_overwrite": "覆盖与其重叠的旧段",
-  "bg_editor_conflict_still": "该选择仍存在重叠——请改选或取消。",
-  "bg_segment_edit_title": "调整片段（A–B）",
-  "bg_segment_edit_frozen_hint": "调整期间传输已锁定——保存或取消前保持暂停。",
-  "bg_segment_add_bg": "添加副音片段",
-  "bg_segment_add_silence": "添加静音片段",
   "bg_segment_need_bg": "当前没有可用的副音文件。请先开启副音，再添加片段。",
-  "bg_segment_conflict_title": "片段重叠",
-  "bg_segment_conflict_body": "该 A–B 区间与已有片段重叠，请选择处理方式：",
-  "bg_segment_conflict_overwrite": "覆盖被重叠的片段",
-  "bg_segment_conflict_trim": "移除本次新片段中重叠的部分",
-  "bg_segment_conflict_empty": "该区间已被现有片段完全覆盖，没有可保存的内容。",
   "bg_segment_edit_no_span": "暂无可调整区间——开启副音后编辑器会自动生成。",
   "bg_segment_need_enabled": "请先开启副音：A–B 编辑器用于调整视频与副音的对应关系。",
   "bg_segment_no_bg": "无副音文件",
-  "bg_segment_policy_title": "当区间与已有片段重叠时：",
-  "bg_segment_policy_block": "卡死——不产生重叠",
-  "bg_segment_policy_overwrite": "覆盖被重叠的部分（未重叠的保持）",
-  "bg_segment_policy_trim": "丢弃本次区间的重叠部分（未重叠的保持）",
   "bg_segment_save_ok_title": "已保存",
-  "bg_segment_save_ok_body": "已保存 {count} 个片段。",
-  "@bg_segment_save_ok_body": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "bg_segment_save_fail_title": "未保存",
   "bg_segment_save_missing_draft": "当前没有正在调整的区间。",
   "bg_segment_save_no_fg": "视频尚未就绪（无时长）。",
   "bg_segment_save_empty_span": "A–B 区间为空——请把 A 拖到 B 之前。",
-  "bg_segment_save_overlap_blocked": "该区间与已有片段重叠，且策略为「卡死」。请调整区间或改选其它策略。",
-  "bg_segment_save_fully_covered": "该区间已被现有片段完全覆盖，没有可保存的内容。",
   "bg_segment_save_write_failed": "写入时间轴失败。",
   "bg_segment_save_verify_failed": "写入无法校验——时间轴读取失败。",
   "bg_segment_save_count_mismatch": "预期保存 {expected} 个片段，实际保存 {actual} 个。",
@@ -3503,9 +3322,6 @@
   "tag_system_reserved": "系统标签",
   "tag_system_cannot_delete": "系统标签不可删除或改名",
 
-  "bg_align_edit_title": "副音对齐",
-  "bg_align_fg_slider": "视频",
-  "bg_align_bg_slider": "副音",
   "bg_align_save": "保存对齐",
   "bg_align_exit_no_save": "不保存退出",
   "bg_align_exit_discard_title": "放弃本次对齐？",
@@ -3542,7 +3358,6 @@
     }
   },
   "bg_align_force_seek_confirm": "继续",
-  "bg_align_locked_hint": "编辑中：已锁定当前文件，拖动进度两侧同步。拖动 P 手柄整体移动 A–B 段。",
   "dlg_warn_bg_align_exit_title": "放弃对齐编辑",
   "dlg_warn_bg_align_exit_desc": "确认在未保存 A–B 窗口的情况下退出对齐编辑器",
   "dlg_warn_bg_align_silence_title": "静音（无文件）保存",
@@ -3603,7 +3418,6 @@
   "dlg_warn_dragdrop_scope_title": "拖入内容范围提示",
   "dlg_warn_dragdrop_scope_desc": "首次说明：拖入的文件或文件夹若不在浏览媒体范围内会被忽略",
 
-  "drop_zone_append_label": "添加到播放列表",
   "drop_zone_head_label": "队首",
   "drop_zone_middle_label": "按当前顺序",
   "drop_zone_tail_label": "队尾",
@@ -3624,7 +3438,6 @@
   "fake_cut": "虚剪",
   "fake_cut_off": "播放原片（不剪切）",
   "fake_cut_empty": "此视频没有 .llc 虚拟剪播计划",
-  "fake_cut_loading": "正在查找 .llc 计划…",
   "fake_cut_unmatched_section": "无匹配计划（{count}）",
   "@fake_cut_unmatched_section": {
     "placeholders": {
@@ -3737,7 +3550,6 @@
       }
     }
   },
-  "fake_cut_sync_use": "使用这一段",
   "fake_cut_subtitle_unsupported": "「{name}」：该字幕格式无法为剪辑重新计时",
   "@fake_cut_subtitle_unsupported": {
     "placeholders": {
@@ -3780,5 +3592,8 @@
     }
   },
   "startup_failed_retry": "重试",
-  "startup_failed_quit": "退出"
+  "startup_failed_quit": "退出",
+  "scn_tag_source_row_title": "标签来源",
+  "scn_tag_source_row_body": "这一行是一个标签集合:它的成员在标签库中管理,而不是某个文件夹。如果场景不再使用它,请用该行的移除操作删除。"
 }
+

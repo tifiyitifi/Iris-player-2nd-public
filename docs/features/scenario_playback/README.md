@@ -1,6 +1,6 @@
 # Playback Scenario queue order
 
-Status: **shipped** (v2.1.3).
+Status: **shipped** (v2.1.3; shared instance surfaces in v2.1.4).
 
 ## What the user sees
 
@@ -46,7 +46,7 @@ Out of scope: manually reordering individual rows, pinning a saved scenario's
 
 | Fact | Value |
 | --- | --- |
-| Shipped in | v2.1.3 |
+| Shipped in | v2.1.3; v2.1.4 adds shared Sub Audio surfaces |
 | Platforms | Android, Windows |
 | Backends | both (queue order is not a backend concern) |
 | State lifetime | `keepQueueOrder` and per-row `placement` are persisted; the derived block index is rebuildable |

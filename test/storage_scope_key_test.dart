@@ -6,7 +6,7 @@ import 'package:iris/models/storages/storage_scope_key.dart';
 WebDAVStorage _webdav({
   required String id,
   String host = '192.168.1.5',
-  String port = '5005',
+  String port = '8080',
   String username = 'alice',
   bool https = false,
   List<String> basePath = const <String>['/'],

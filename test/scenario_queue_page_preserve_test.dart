@@ -59,8 +59,7 @@ void main() {
   }
 
   test('source revision bump refreshes in place, keeping the current page',
-      () async {
-    final id = await workspaceWithFiles('q1', 60);
+      () async {    final id = await workspaceWithFiles('q1', 60);
     final ds = PagedScenarioMediaDataSource(scenarioId: id);
     await ds.fetchPage(0, ds.pageSize);
     expect(ds.totalItems, 60);
@@ -130,5 +129,19 @@ void main() {
             'empty above the counter');
     expect(ds.items, hasLength(20));
     ds.dispose();
+  });
+
+  test('a fetch in flight at dispose never notifies a dead source', () async {
+    final id = await workspaceWithFiles('q3', 30);
+    final ds = PagedScenarioMediaDataSource(scenarioId: id);
+    // The constructor's initial fetch is still resolving here.
+    ds.dispose();
+
+    // Must return without touching the disposed notifier (a notify would
+    // throw in debug and fail this test through the zone).
+    await ds.fetchPage(0, ds.pageSize);
+    await pumpEventQueue();
+
+    expect(ds.currentPage, 0);
   });
 }

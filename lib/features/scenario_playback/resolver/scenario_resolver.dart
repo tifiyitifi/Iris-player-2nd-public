@@ -37,6 +37,7 @@ import 'package:iris/features/scenario_playback/resolver/shared_base_order.dart'
 import 'package:iris/features/scenario_playback/resolver/shared_index_codec.dart';
 import 'package:iris/features/scenario_playback/resolver/shared_media_order.dart';
 import 'package:iris/features/scenario_playback/resolver/shared_row_overlay.dart';
+import 'package:iris/features/tag_play/services/tag_expiry_bucket.dart';
 import 'package:iris/features/virtual_media/model/domain/vm_rule.dart';
 import 'package:iris/features/virtual_media/model/enum/vm_enums.dart';
 import 'package:iris/features/virtual_media/resolver/vm_fake_cut_exclusions.dart';
@@ -191,10 +192,20 @@ class ScenarioResolver {
         tagMemberNodeIds,
     Future<List<({int tagId, int nodeId})>> Function(DateTime? addedAfter)?
         tagMembersByTag,
+    /// Resolves a `tagMembers` source. Null keeps tag sources unavailable
+    /// (store-free tests that only exercise path sources).
+    ScenarioSourceProvider? tagMembersProvider,
+    /// Monotonic tag membership counter (part of the definition signature).
+    Future<int> Function(int tagId)? tagMembershipRevision,
+    /// Storages currently contributing members to a tag; the resolver expands
+    /// one tag source into one segment per storage.
+    Future<Set<String>> Function(int tagId)? tagMemberStorages,
     bool useSharedIndexRead = kUseSharedIndexRead,
+    DateTime Function()? clock,
   })  : providers = providers ??
             _defaultProviders(
               scopedMediaTypes: scopedMediaTypes ?? currentBrowseScopeMediaTypes,
+              tagMembersProvider: tagMembersProvider,
             ),
         _vmRulesProvider =
             vmRulesProvider ?? VirtualMediaService.instance.enabledRules,
@@ -206,21 +217,26 @@ class ScenarioResolver {
         _mediaRevisionProvider = mediaRevisionProvider,
         _tagMemberNodeIds = tagMemberNodeIds,
         _tagMembersByTag = tagMembersByTag,
+        _tagMembershipRevision =
+            tagMembershipRevision ?? ((_) async => 0),
+        _tagMemberStorages =
+            tagMemberStorages ?? ((_) async => const <String>{}),
+        _clock = clock ?? DateTime.now,
         _useSharedIndexRead = useSharedIndexRead,
         // Same filter the folder provider uses, so the shared order's positions
         // and the provider's listing cannot disagree on media types.
         _scopedMediaTypes = scopedMediaTypes ?? currentBrowseScopeMediaTypes;
 
-  /// The default source-provider map: the path-based providers only. A tag
-  /// membership is handled by the tag VIEW layer (`TagViewResolver`), not as a
-  /// scenario source.
   static Map<ScenarioSourceKind, ScenarioSourceProvider> _defaultProviders({
     required List<MediaType>? Function() scopedMediaTypes,
+    ScenarioSourceProvider? tagMembersProvider,
   }) {
     return <ScenarioSourceKind, ScenarioSourceProvider>{
       ScenarioSourceKind.folder:
           FolderSourceProvider(scopedMediaTypes: scopedMediaTypes),
       ScenarioSourceKind.file: const FileSourceProvider(),
+      if (tagMembersProvider != null)
+        ScenarioSourceKind.tagMembers: tagMembersProvider,
     };
   }
 
@@ -285,6 +301,15 @@ class ScenarioResolver {
   /// intersection count. Injected alongside [_tagMemberNodeIds] (same tag DAO).
   final Future<List<({int tagId, int nodeId})>> Function(DateTime? addedAfter)?
       _tagMembersByTag;
+
+  /// Tag membership counter (see `video_tags.membership_revision`).
+  final Future<int> Function(int tagId) _tagMembershipRevision;
+
+  /// Wall clock for the retention bucket (injectable in tests).
+  final DateTime Function() _clock;
+
+  /// Storages with active members of a tag.
+  final Future<Set<String>> Function(int tagId) _tagMemberStorages;
 
   /// Whether the read path serves from the shared-order index. OFF is the
   /// rollback: every read then takes the legacy walk, which needs no migration.
@@ -615,9 +640,19 @@ class ScenarioResolver {
       mix(s.path);
       mix(s.recursive);
       mix(s.sourceKind.name);
+      mix(s.tagId);
+      mix(s.tagUuid);
       mix(s.sortOrder);
       mix(s.placement?.name);
       mix(s.createdAt?.millisecondsSinceEpoch);
+      if (s.sourceKind == ScenarioSourceKind.tagMembers && s.tagId != null) {
+        // Membership edits must invalidate a persisted generation even when
+        // the source row itself did not change.
+        mix('tagrev:${await _tagMembershipRevision(s.tagId!)}');
+        // Members can also EXPIRE by retention with no membership write: the
+        // coarse bucket rolls the generation so the queue re-resolves.
+        mix('tagexp:${tagExpiryBucketOf(_clock())}');
+      }
     }
     mix('items');
     for (final i in items) {
@@ -651,6 +686,14 @@ class ScenarioResolver {
       for (final s in sources) s.storageId,
       for (final i in items) i.storageId,
     }..removeWhere((e) => e.isEmpty);
+    // A tag source's row has an empty storageId; the queue index is built
+    // against the MEMBER storages, so the caller's media-revision keying must
+    // see them too.
+    for (final s in sources) {
+      if (s.sourceKind == ScenarioSourceKind.tagMembers && s.tagId != null) {
+        storages.addAll(await _tagMemberStorages(s.tagId!));
+      }
+    }
     return (signature: hash.toRadixString(16), storages: storages);
   }
 
@@ -1621,18 +1664,53 @@ class ScenarioResolver {
   /// silently disappear. The sources are re-read once per page and matched with
   /// the same containment rule the legacy segments used; the first containing
   /// source in source order mirrors the legacy segment order.
+  ///
+  /// A tag source's parent row carries neither storage nor path, so a
+  /// path match can never find it: [tagMemberIdsByTag] (the tag's active
+  /// member node ids, read once per page) is its containment rule.
   static List<OriginReference> _originsForRow(
     List<ScenarioSource> sources,
     String storageId,
-    List<String> segments,
-  ) {
+    List<String> segments, {
+    int nodeId = -1,
+    Map<int, Set<int>> tagMemberIdsByTag = const {},
+  }) {
     for (final s in sources) {
+      if (s.sourceKind == ScenarioSourceKind.tagMembers) {
+        final tagId = s.tagId;
+        if (tagId != null &&
+            (tagMemberIdsByTag[tagId]?.contains(nodeId) ?? false)) {
+          return [OriginReference(sourceId: s.id, sourceKind: s.sourceKind)];
+        }
+        continue;
+      }
       if (s.storageId != storageId) continue;
       if (_ExclusionSet._isUnder(segments, pathConv(s.path), s.recursive)) {
         return [OriginReference(sourceId: s.id, sourceKind: s.sourceKind)];
       }
     }
     return const [];
+  }
+
+  /// Active member node ids of every tag source in [sources], by tag id.
+  ///
+  /// Empty when the resolver was built without the tag membership reader
+  /// (store-free tests that only exercise path sources).
+  Future<Map<int, Set<int>>> _tagMemberIdsByTag(
+      List<ScenarioSource> sources) async {
+    final provider = _tagMemberNodeIds;
+    if (provider == null) return const {};
+    final out = <int, Set<int>>{};
+    for (final s in sources) {
+      final tagId = s.tagId;
+      if (s.sourceKind != ScenarioSourceKind.tagMembers || tagId == null) {
+        continue;
+      }
+      try {
+        out[tagId] = (await provider(tagId, null)).toSet();
+      } catch (_) {}
+    }
+    return out;
   }
 
   /// Resolves a paginated effective queue for [scenarioId].
@@ -1966,6 +2044,7 @@ class ScenarioResolver {
     // row's DISPLAY position (the element axis the paging windows and the
     // leading column use), which the window above resolved per rank.
     final sources = await repo.getSources(scenarioId);
+    final tagMemberIds = await _tagMemberIdsByTag(sources);
     final items = <EffectivePlaybackItem>[];
     for (final row in orderedRows) {
       final display = displayOfRank[row.anchorRank] ?? row.anchorRank;
@@ -1995,7 +2074,9 @@ class ScenarioResolver {
         items.add(EffectivePlaybackItem(
           media: node,
           scenarioId: scenarioId,
-          origins: _originsForRow(sources, node.storageId, node.path),
+          origins: _originsForRow(sources, node.storageId, node.path,
+              nodeId: int.tryParse(node.id) ?? -1,
+              tagMemberIdsByTag: tagMemberIds),
           explicit: (row.flags & QueueRowFlags.explicit) != 0,
           duplicated: row.occurrenceIndex > 0,
           available: true,
@@ -2133,6 +2214,7 @@ class ScenarioResolver {
     final nodes = await nodeRepo.nodesByIds(nodeIds);
     final rulesById = await _rulesById(needed: groupIds.isNotEmpty);
     final sources = await repo.getSources(scenarioId);
+    final tagMemberIds = await _tagMemberIdsByTag(sources);
     final items = <EffectivePlaybackItem>[];
     for (final row in rows) {
       if (row.isGroup) {
@@ -2161,7 +2243,9 @@ class ScenarioResolver {
         items.add(EffectivePlaybackItem(
           media: node,
           scenarioId: scenarioId,
-          origins: _originsForRow(sources, node.storageId, node.path),
+          origins: _originsForRow(sources, node.storageId, node.path,
+              nodeId: int.tryParse(node.id) ?? -1,
+              tagMemberIdsByTag: tagMemberIds),
           explicit: (row.flags & QueueRowFlags.explicit) != 0,
           duplicated: row.occurrenceIndex > 0,
           available: true,
@@ -2560,6 +2644,48 @@ class ScenarioResolver {
     final custom = order == PlaybackOrder.custom;
     final segments = <_Segment>[];
     for (final source in sources) {
+      if (source.sourceKind == ScenarioSourceKind.tagMembers) {
+        final tagId = source.tagId;
+        final tagProvider = providers[ScenarioSourceKind.tagMembers];
+        if (tagId == null || tagProvider == null) continue;
+
+        // A tag source spans storages. Expand it into one ordinary
+        // single-storage segment per contributing storage so the shared-order
+        // index and the folder provider contract stay untouched. The synthetic
+        // rows keep the PARENT id, so origins still point at the real source.
+        final storageIds = (await _tagMemberStorages(tagId)).toList()..sort();
+        var added = false;
+        for (final storageId in storageIds) {
+          final sub = source.copyWith(
+            storageId: storageId,
+            path: '',
+            recursive: true,
+          );
+          final count = await tagProvider.count(sub, nodeRepo);
+          if (count <= 0) continue;
+          segments.add(_SourceSegment(
+            source: sub,
+            provider: tagProvider,
+            count: count,
+            nodeRepo: nodeRepo,
+            sortField: sortField,
+            sortDirection: segmentDirection,
+            sourceInternalFirst: sourceInternalFirst,
+            scenarioPlacement: custom ? source.placement : null,
+            appendAt: source.createdAt,
+          ));
+          added = true;
+        }
+        if (!added) {
+          segments.add(_SourcePlaceholderSegment(
+            source,
+            scenarioPlacement: custom ? source.placement : null,
+            appendAt: source.createdAt,
+          ));
+        }
+        continue;
+      }
+
       final provider = providers[source.sourceKind];
       if (provider == null) continue;
       final count = await provider.count(source, nodeRepo);
@@ -3019,6 +3145,7 @@ class ScenarioResolver {
       sortDirection: sortDirection,
     );
     final sources = await repo.getSources(scenarioId);
+    final tagMemberIds = await _tagMemberIdsByTag(sources);
 
     if (row.isGroup) {
       final members = await source.membersOf(row.groupId!);
@@ -3067,7 +3194,9 @@ class ScenarioResolver {
     return EffectivePlaybackItem(
       media: resolved,
       scenarioId: scenarioId,
-      origins: _originsForRow(sources, resolved.storageId, resolved.path),
+      origins: _originsForRow(sources, resolved.storageId, resolved.path,
+          nodeId: int.tryParse(resolved.id) ?? -1,
+          tagMemberIdsByTag: tagMemberIds),
       explicit: (row.flags & QueueRowFlags.explicit) != 0,
       duplicated: row.occurrenceIndex > 0,
       available: true,
@@ -3260,17 +3389,36 @@ class ScenarioResolver {
     for (final source in sources) {
       final provider = providers[source.sourceKind];
       if (provider == null) continue;
-      final count = await provider.count(source, nodeRepo);
-      if (count <= 0) continue;
-      segments.add(_SourceSegment(
-        source: source,
-        provider: provider,
-        count: count,
-        nodeRepo: nodeRepo,
-        sortField: sortField,
-        sortDirection: segmentDirection,
-        sourceInternalFirst: sourceInternalFirst,
-      ));
+      // A tag source spans storages and the provider contract is
+      // single-storage: expand it per contributing storage exactly like the
+      // queue path (the synthetic rows keep the parent id). The tag view and
+      // the preview read through here, and a raw tag row resolved to nothing.
+      final tagId = source.tagId;
+      final rows =
+          source.sourceKind == ScenarioSourceKind.tagMembers && tagId != null
+              ? [
+                  for (final storageId
+                      in (await _tagMemberStorages(tagId)).toList()..sort())
+                    source.copyWith(
+                      storageId: storageId,
+                      path: '',
+                      recursive: true,
+                    ),
+                ]
+              : [source];
+      for (final row in rows) {
+        final count = await provider.count(row, nodeRepo);
+        if (count <= 0) continue;
+        segments.add(_SourceSegment(
+          source: row,
+          provider: provider,
+          count: count,
+          nodeRepo: nodeRepo,
+          sortField: sortField,
+          sortDirection: segmentDirection,
+          sourceInternalFirst: sourceInternalFirst,
+        ));
+      }
     }
     if (items.isNotEmpty) {
       segments.add(await _ExplicitSegment.build(

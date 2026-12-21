@@ -12,6 +12,8 @@ import 'package:iris/features/background_playback/model/enum/bg_exhausted_action
 import 'package:iris/features/background_playback/model/enum/bg_gate_stop_behavior.dart';
 import 'package:iris/features/background_playback/model/enum/bg_queue_sync_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_quick_bar_align.dart';
+import 'package:iris/features/background_playback/model/enum/bg_pip_anchor.dart';
+import 'package:iris/features/background_playback/model/enum/bg_split_axis.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
 import 'package:iris/features/background_playback/model/enum/bg_step_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_sticky_consume.dart';
@@ -24,6 +26,7 @@ import 'package:iris/features/background_playback/resolver/segment_span_math.dar
 import 'package:iris/features/background_playback/resolver/fg_display_window.dart'
     show FgDisplayWindowMath;
 import 'package:iris/features/background_playback/resolver/segment_snap.dart';
+import 'package:iris/features/background_playback/services/bg_surface_layout.dart';
 import 'package:iris/features/background_playback/view/bg_segment_guide_dialog.dart'
     show showBgSegmentGuideDialog;
 import 'package:iris/features/background_playback/view/bg_align_auto_rule_dialog.dart'
@@ -849,6 +852,44 @@ abstract final class EditorBindings {
         values: BgVideoLayout.values,
         valueOf: (s) => s.bgVideoLayout,
         apply: (bg, v) => bg.setBgVideoLayout(v),
+      ),
+      'bg_pip_anchor': _bgEnumTile<BgPipAnchor>(
+        icon: Icons.place_rounded,
+        titleKey: 'set_bg_pip_anchor',
+        subtitleKey: 'set_bg_pip_anchor_desc',
+        defKey: 'background_playback.pipAnchor',
+        values: BgPipAnchor.values,
+        valueOf: (s) => s.bgPipAnchor,
+        apply: (bg, v) => bg.setBgPipAnchor(v),
+      ),
+      'bg_pip_size': _bgIntTile(
+        icon: Icons.aspect_ratio_rounded,
+        titleKey: 'set_bg_pip_size',
+        subtitleKey: 'set_bg_pip_size_desc',
+        min: kMinBgPipSizePercent,
+        max: kMaxBgPipSizePercent,
+        suffix: '%',
+        valueOf: (s) => s.bgPipSizePercent,
+        apply: (bg, v) => bg.setBgPipSizePercent(v),
+      ),
+      'bg_split_axis': _bgEnumTile<BgSplitAxis>(
+        icon: Icons.vertical_split_rounded,
+        titleKey: 'set_bg_split_axis',
+        subtitleKey: 'set_bg_split_axis_desc',
+        defKey: 'background_playback.splitAxis',
+        values: BgSplitAxis.values,
+        valueOf: (s) => s.bgSplitAxis,
+        apply: (bg, v) => bg.setBgSplitAxis(v),
+      ),
+      'bg_split_primary': _bgIntTile(
+        icon: Icons.horizontal_split_rounded,
+        titleKey: 'set_bg_split_primary',
+        subtitleKey: 'set_bg_split_primary_desc',
+        min: kMinBgSplitPrimaryPercent,
+        max: kMaxBgSplitPrimaryPercent,
+        suffix: '%',
+        valueOf: (s) => s.bgSplitPrimaryPercent,
+        apply: (bg, v) => bg.setBgSplitPrimaryPercent(v),
       ),
       'bg_min_segment_span': _bgIntTile(
         icon: Icons.straighten_rounded,

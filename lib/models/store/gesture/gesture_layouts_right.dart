@@ -31,8 +31,8 @@ final Map<GestureIntent, GestureLayout> rightSideGestureLayouts = {
       r(kLeftTop35Below, playPause),
       r(kLeftMid35Below, playPause),
       r(kLeftBottom30Below, playPause),
-      r(kRightTop35Below, seekF),
-      r(kRightMid35Below, seekB),
+      r(kRightTop35Below, seekF, tapGuard: true),
+      r(kRightMid35Below, seekB, tapGuard: true),
       r(kRightBot30Below, playPause),
     ],
   ),
@@ -45,8 +45,9 @@ final Map<GestureIntent, GestureLayout> rightSideGestureLayouts = {
   GestureIntent.panVertical: layout(
     GestureIntent.panVertical,
     [
-      r(kRS_40_0_40, none),
-      r(kRS_40_40_20, bright),
+      // The whole inner strip belongs to brightness; volume stays under the
+      // right thumb at the window edge.
+      r(kRS_0_60, bright),
       r(kRS_60_20_20, adjustSeekStep),
       r(kRS_80_20_20, volume),
     ],

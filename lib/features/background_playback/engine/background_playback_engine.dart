@@ -2,14 +2,26 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fvp/fvp.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
+import 'package:iris/features/meta_settings/engine/video_cache_preset.dart';
+import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/hooks/player/seek_tuning.dart'
-    show StepIntent, exactStepTargetMs, kStepBurstWindow;
+    show
+        StepIntent,
+        clampStepTargetWithinWindow,
+        exactStepTargetMs,
+        kStepBurstWindow,
+        stepDeltaWithinWindow,
+        stepSeekArgs,
+        stepSeekSentDelta,
+        applyMpvSeekTuning;
 import 'package:iris/models/file.dart';
 import 'package:iris/models/player.dart';
 import 'package:iris/models/store/app_state.dart' show PlayerBackend;
 import 'package:iris/models/storages/storage.dart'
     show StorageType, WebDAVStorage;
+import 'package:iris/store/use_app_store.dart';
 import 'package:iris/store/use_storage_store.dart';
 import 'package:iris/features/webdav_discovery/services/webdav_playback_uri.dart';
 import 'package:iris/utils/check_data_source_type.dart';
@@ -119,6 +131,11 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
       );
       _mk = player;
       _mkVideo = media_kit_video.VideoController(player);
+      // The shared seek/cache tuning the foreground hook applies to ITS mpv
+      // instance. Without it the secondary runtime kept media_kit's defaults
+      // (hr-seek decodes every frame, 32MiB demuxer cache), which is exactly
+      // why seeking 副音 felt laggy while the video was smooth.
+      unawaited(applySeekTuning());
       // Audio-first: no subtitle track while 副音 (subs belong to the
       // foreground surface).
       player.setSubtitleTrack(media_kit.SubtitleTrack.no());
@@ -180,10 +197,37 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
     }
   }
 
+  /// Re-applies the same mpv seek/cache tuning the foreground hook uses.
+  ///
+  /// Reads the live cache preset (metadata-gated, `balanced` when the gate is
+  /// off) exactly like `use_media_kit_player`, so the two engines can never
+  /// disagree about `hr-seek-framedrop` or the demuxer cache bounds.
+  Future<void> applySeekTuning() async {
+    final player = _mk;
+    if (player == null) return;
+    final platform = player.platform;
+    if (platform is! media_kit.NativePlayer) return;
+    final state = useAppStore().state;
+    final preset = resolveVideoCachePreset(
+      state,
+      metadataEnabled:
+          state.useMetadataSettings && MetaSettingsModule.ready,
+    );
+    await applyMpvSeekTuning(
+      platform,
+      cacheMaxBytes: preset.maxBytes,
+      cacheBackBytes: preset.backBytes,
+    );
+  }
+
   // ── Commands ──
 
   /// Opens [file] (replicating the foreground open's uri/auth/FTP/local
   /// repair — keep this in sync with the foreground hook's `init`).
+  ///
+  /// Overlapping opens are ALLOWED on purpose (a newer open must supersede a
+  /// slow one instead of waiting behind it): every call takes a generation
+  /// token, and only the latest may configure/play/publish a result.
   Future<void> open(FileItem next, {required bool autoplay}) async {
     // A new media is a new coordinate space: a step burst from the previous
     // file must not chain onto it.
@@ -268,6 +312,9 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
         // rapid step): never dial the stale media over the new one.
         if (gen != _openGen) return;
         await player.open(media, play: autoplay);
+        // A stop/newer open may have landed while the native open awaited:
+        // never re-configure the runtime it already unloaded.
+        if (gen != _openGen) return;
         // The idempotent setters above skip a re-issue, so re-apply the current
         // volume/rate here in case the reused Player reset them on open.
         await player.setRate(_rate);
@@ -439,11 +486,131 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   }
 
   Future<void> backward(int seconds) async {
-    await seek(position - Duration(seconds: seconds));
+    await stepRelative(-seconds * 1000);
   }
 
   Future<void> forward(int seconds) async {
-    await seek(position + Duration(seconds: seconds));
+    await stepRelative(seconds * 1000);
+  }
+
+  /// One relative STEP (← / →, double-tap, the PotPlayer tier seek).
+  ///
+  /// media_kit hands mpv the SAME native relative keyframe seek the foreground
+  /// hook uses (`stepSeekArgs`): mpv coalesces a held burst itself and a
+  /// keyframe step costs one frame decode instead of a precise seek decoding
+  /// every frame from the previous keyframe. The secondary runtime used to do
+  /// an ABSOLUTE `hr-seek` here, which is why stepping 副音 felt laggy.
+  ///
+  /// fvp has no relative seek, so it falls back to an ABSOLUTE landing computed
+  /// with the shared [StepIntent] accumulator (a held key must not re-target
+  /// the same millisecond while the decoder catches up).
+  ///
+  /// [floorMs] / [ceilingMs] are the file-local seek window the shared control
+  /// view publishes under 仅当前 + 高同步. Both branches clamp through
+  /// [clampStepTargetWithinWindow] so a step can never leave the window the
+  /// slider is bound to (the runtime pauses 副音 at the edge, which read as a
+  /// stuck video while the audio kept its own position).
+  ///
+  /// An UNRESOLVED duration is not a zero-length media: `stepSeekSentDelta`
+  /// would clamp a backward delta to 0 and `exactStepTargetMs` any press to the
+  /// head. Both are wrong, so the press falls back to a plain absolute seek,
+  /// which is exactly what this path did before the relative-step change.
+  Future<void> stepRelative(
+    int deltaMs, {
+    int? floorMs,
+    int? ceilingMs,
+  }) async {
+    if (deltaMs == 0) return;
+    final durMs = duration.inMilliseconds;
+    final active = _stepBurstTimer?.isActive ?? false;
+    final baseMs = _stepIntent.baseFor(
+      reportedMs: position.inMilliseconds,
+      lockIntentMs: null,
+      deltaMs: deltaMs,
+      active: active,
+    );
+    if (durMs <= 0) {
+      final int target = clampStepTargetWithinWindow(
+        targetMs: baseMs + deltaMs,
+        floorMs: floorMs,
+        ceilingMs: ceilingMs,
+      );
+      final int landing = target < 0 ? 0 : target;
+      _stepIntent.note(landing, deltaMs: deltaMs);
+      _armStepBurst();
+      await seek(Duration(milliseconds: landing));
+      return;
+    }
+    if (backend == PlayerBackend.mediaKit) {
+      final platform = _mk?.platform;
+      if (platform is media_kit.NativePlayer) {
+        final int anchor = baseMs.clamp(0, durMs);
+        final int windowed = stepDeltaWithinWindow(
+          baseMs: anchor,
+          deltaMs: stepSeekSentDelta(
+            reportedMs: baseMs,
+            deltaMs: deltaMs,
+            durationMs: durMs,
+          ),
+          floorMs: floorMs,
+          ceilingMs: ceilingMs,
+        );
+        _stepIntent.note(
+          (anchor + windowed).clamp(0, durMs),
+          deltaMs: deltaMs,
+        );
+        _armStepBurst();
+        await platform.command(stepSeekArgs(windowed));
+        return;
+      }
+    }
+    final target = clampStepTargetWithinWindow(
+      targetMs: exactStepTargetMs(
+        baseMs: baseMs,
+        deltaMs: deltaMs,
+        durationMs: durMs,
+      ),
+      floorMs: floorMs,
+      ceilingMs: ceilingMs,
+    );
+    _stepIntent.note(target, deltaMs: deltaMs);
+    _armStepBurst();
+    await seek(Duration(milliseconds: target));
+  }
+
+  void _armStepBurst() {
+    _stepBurstTimer?.cancel();
+    _stepBurstTimer =
+        Timer(kStepBurstWindow, () => _resetStepBurst(clearOsd: false));
+  }
+
+  /// Whether a frame step can do anything: a video file is open.
+  ///
+  /// Shared with the caller's pre-step hook: 副音 is usually audio, and the
+  /// pause + transport hold it raises would stop the pair for a step that
+  /// no-ops, with nothing left to clear the hold.
+  bool get frameStepApplies {
+    final f = file;
+    return f != null && f.type == ContentType.video;
+  }
+
+  /// One FRAME step on the secondary engine, mirroring the foreground's
+  /// PotPlayer semantics: pause first, then advance/rewind one frame.
+  ///
+  /// The caller (the shared control bridge) owns flipping `bgAutoPlay` off
+  /// through the single transport entry; this method only touches the engine.
+  /// A non-video file is a no-op (the foreground guards the same way).
+  Future<void> frameStep({required bool forward}) async {
+    if (!frameStepApplies) return;
+    await pause();
+    if (backend == PlayerBackend.mediaKit) {
+      final platform = _mk?.platform;
+      if (platform is media_kit.NativePlayer) {
+        await platform.command([forward ? 'frame-step' : 'frame-back-step']);
+      }
+      return;
+    }
+    await _fvp?.step(frames: forward ? 1 : -1);
   }
 
   Future<void> setRate(double rate) async {
@@ -504,7 +671,11 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
   /// paired lower bound (the position mapped to fg 00:00; before it 副音 does
   /// not exist). Null = free. Internal engine seeks (alignment, tiling,
   /// mapping, replay) bypass the view and are unaffected.
-  MediaPlayer asMediaPlayer({int? seekFloorMs, int? seekCeilingMs}) {
+  MediaPlayer asMediaPlayer({
+    int? seekFloorMs,
+    int? seekCeilingMs,
+    Future<void> Function()? beforeFrameStep,
+  }) {
     // The seek window is also the strict-step window: the OSD and the burst
     // accumulator must show the landing the picture can actually reach, not a
     // target the clamp below silently shortens.
@@ -540,8 +711,16 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
       saveProgress: () async {},
       play: play,
       pause: pause,
-      backward: (seconds) => seekCapped(position - Duration(seconds: seconds)),
-      forward: (seconds) => seekCapped(position + Duration(seconds: seconds)),
+      backward: (seconds) => stepRelative(
+        -seconds * 1000,
+        floorMs: seekFloorMs,
+        ceilingMs: seekCeilingMs,
+      ),
+      forward: (seconds) => stepRelative(
+        seconds * 1000,
+        floorMs: seekFloorMs,
+        ceilingMs: seekCeilingMs,
+      ),
       // Strict (exact-landing) step: the engine's seek already lands exactly
       // (_mk.seek / mdk seekTo), but the BURST accumulation must live here, not
       // on the view (a new view is built per control event). Without it a held
@@ -565,14 +744,20 @@ class BackgroundPlaybackEngine extends ChangeNotifier {
         ));
         _stepIntent.note(targetMs, deltaMs: deltaMs);
         _stepTargetMs = targetMs;
-        _stepBurstTimer?.cancel();
-        _stepBurstTimer =
-            Timer(kStepBurstWindow, () => _resetStepBurst(clearOsd: false));
+        _armStepBurst();
         return seekCapped(Duration(milliseconds: targetMs), resetStep: false);
       },
       stepIntentTargetMs: () => _stepTargetMs,
-      stepBackward: () => seekCapped(position - const Duration(seconds: 5)),
-      stepForward: () => seekCapped(position + const Duration(seconds: 5)),
+      stepBackward: () async {
+        if (!frameStepApplies) return;
+        await beforeFrameStep?.call();
+        await frameStep(forward: false);
+      },
+      stepForward: () async {
+        if (!frameStepApplies) return;
+        await beforeFrameStep?.call();
+        await frameStep(forward: true);
+      },
       seek: seekCapped,
     );
   }

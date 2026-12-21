@@ -107,11 +107,18 @@ const Rect kLeftVolume = Rect.fromLTWH(0.25, 0, 0.25, 1);
 
 // Side vertical-pan zones (normalized)
 
-// Right-side: [ 40% | 20% | 20% | 20% ] left → right
-const Rect kRS_40_0_40 = Rect.fromLTWH(0.00, 0, 0.40, 1);
-const Rect kRS_40_40_20 = Rect.fromLTWH(0.40, 0, 0.20, 1);
+// Right-side: [ 60% brightness | 20% step | 20% volume ] left → right.
+// The strip nearest the screen centre is no longer a dead zone: it belongs to
+// the closest function (brightness here, volume on the left profile).
+const Rect kRS_0_60 = Rect.fromLTWH(0.00, 0, 0.60, 1);
 const Rect kRS_60_20_20 = Rect.fromLTWH(0.60, 0, 0.20, 1);
 const Rect kRS_80_20_20 = Rect.fromLTWH(0.80, 0, 0.20, 1);
+
+// The first side-pan default: [ 40% dead | 20% | 20% | 20% ]. Kept ONLY for
+// the one-time migration's exact comparison (see migrateSidePanPartitions);
+// nothing renders these.
+const Rect kRS_40_0_40 = Rect.fromLTWH(0.00, 0, 0.40, 1);
+const Rect kRS_40_40_20 = Rect.fromLTWH(0.40, 0, 0.20, 1);
 @Deprecated('Use kRS_40_0_40')
 const Rect kRH_40_0_40 = Rect.fromLTWH(0.00, 0, 0.40, 1);
 @Deprecated('Use kRS_40_40_20')
@@ -121,9 +128,13 @@ const Rect kRH_60_20_20 = Rect.fromLTWH(0.60, 0, 0.20, 1);
 @Deprecated('Use kRS_80_20_20')
 const Rect kRH_80_20_20 = Rect.fromLTWH(0.80, 0, 0.20, 1);
 
-// Left-side: [ 20% | 20% | 20% | 40% ] left → right
+// Left-side: [ 20% brightness | 20% step | 60% volume ] left → right.
 const Rect kLS_0_20_20 = Rect.fromLTWH(0.00, 0, 0.20, 1);
 const Rect kLS_20_20_20 = Rect.fromLTWH(0.20, 0, 0.20, 1);
+const Rect kLS_40_60 = Rect.fromLTWH(0.40, 0, 0.60, 1);
+
+// The first left-side default: [ 20% | 20% | 20% | 40% dead ]. Kept ONLY for
+// the one-time migration's exact comparison.
 const Rect kLS_40_20_20 = Rect.fromLTWH(0.40, 0, 0.20, 1);
 const Rect kLS_60_40_40 = Rect.fromLTWH(0.60, 0, 0.40, 1);
 @Deprecated('Use kLS_0_20_20')
@@ -137,9 +148,12 @@ const Rect kLH_60_40_40 = Rect.fromLTWH(0.60, 0, 0.40, 1);
 
 GestureRegion r(
   Rect rect,
-  GestureAction action,
-) =>
+  GestureAction action, {
+  /// Arm the double-tap single-tap guard for this region (seek cells).
+  bool tapGuard = false,
+}) =>
     GestureRegion(
       normalizedRect: rect,
       action: action,
+      suppressSingleTapAfterDoubleTap: tapGuard,
     );

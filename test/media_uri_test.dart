@@ -242,15 +242,15 @@ void main() {
   group('webdavUriForEndpoint', () {
     test('is the ONE encoder shared by the listing and by playback', () {
       final storage = _webdav(resolvedHosts: const <String>['192.168.1.6']);
-      const name = '[4K] (SunDub, VOX-S)©.zh-ru.ass';
+      const name = '[4K] (Group A, Group B)©.zh-ru.ass';
       expect(
         webdavUriForEndpoint(
           https: false,
           host: '192.168.1.6',
           port: '8090',
-          segments: const <String>['rusia', name],
+          segments: const <String>['samples', name],
         ),
-        webdavPlayableUri(storage, const <String>['rusia', name]),
+        webdavPlayableUri(storage, const <String>['samples', name]),
       );
     });
 
@@ -289,12 +289,12 @@ void main() {
         subtitlePlayableUri(
           storage,
           subtitleOf(
-              'http://192.168.1.6:8090/rusia/%5B4K%5D%20(SunDub%2C%20VOX-S)%C2%A9.zh-ru.ass'),
+              'http://192.168.1.6:8090/samples/%5B4K%5D%20(Group%20A%2C%20Group%20B)%C2%A9.zh-ru.ass'),
           mediaStreamUrl: 'http://localhost:8760',
         ),
         webdavPlayableUri(
           storage,
-          const <String>['rusia', '[4K] (SunDub, VOX-S)©.zh-ru.ass'],
+          const <String>['samples', '[4K] (Group A, Group B)©.zh-ru.ass'],
         ),
       );
     });

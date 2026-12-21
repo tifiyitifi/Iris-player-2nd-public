@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/background_playback/engine/background_scope_logic.dart';
 import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart';
+import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
 import 'package:iris/features/background_playback/model/enum/control_target.dart';
 import 'package:iris/features/background_playback/services/current_foreground_media_key.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
@@ -103,7 +104,7 @@ void main() {
 
     await openMenu(tester);
     expect(find.text('Turn on Sub Audio'), findsOneWidget);
-    expect(find.text('Scope: This video'), findsOneWidget);
+    expect(find.text('Sub Audio range: This video'), findsOneWidget);
   });
 
   testWidgets('running: the master row offers to turn 副音 off',
@@ -125,7 +126,7 @@ void main() {
 
     await openMenu(tester);
     expect(find.text('Turn off Sub Audio'), findsOneWidget);
-    expect(find.text('Scope: This video'), findsOneWidget);
+    expect(find.text('Sub Audio range: This video'), findsOneWidget);
   });
 
   testWidgets('a closed gate greys the live-pair rows but keeps the linkage '
@@ -182,6 +183,36 @@ void main() {
     // Rows still render (discoverability) but carry null onTap.
     expect(find.text('Show the Sub Audio picture'), findsOneWidget);
     expect(find.text('Control Sub Audio'), findsOneWidget);
+  });
+
+  testWidgets('pip / split turn the picture row into show/hide',
+      (tester) async {
+    final bg = useBackgroundPlaybackStore();
+    await bg.initialized;
+    final key = await seedForeground();
+    bg.set(bg.state.copyWith(
+      enabled: true,
+      gateOpen: true,
+      applyScope: BgApplyScope.currentOnly,
+      scopeAnchorKey: key,
+      currentIndex: 0,
+      queue: [_bgFile()],
+      bgVideoLayout: BgVideoLayout.pip,
+      showBgVideo: true,
+    ));
+    await tester.pumpWidget(_harness());
+    await tester.pumpAndSettle();
+
+    await openMenu(tester);
+    // fullscreen's row flips the shown picture; pip/split keep the foreground
+    // picture and toggle the floating pane instead.
+    expect(find.text('Hide the Sub Audio picture'), findsOneWidget);
+    await tester.tap(find.text('Hide the Sub Audio picture'));
+    await tester.pumpAndSettle();
+    expect(bg.state.showBgVideo, isFalse);
+
+    await openMenu(tester);
+    expect(find.text('Show the Sub Audio picture'), findsOneWidget);
   });
 
   testWidgets('the auto-use-saved-mapping row toggles the preference',
@@ -257,7 +288,7 @@ void main() {
       (tester) async {
     final bg = useBackgroundPlaybackStore();
     await bg.initialized;
-    await bg.enableWithQueue([_bgFile()]);
+    await bg.enableWithQueue([_bgFile()], focusControl: true);
     expect(bg.state.controlTarget, ControlTarget.background);
 
     bg.closeScopeForMedia('k');
@@ -286,6 +317,7 @@ void main() {
     final bg = useBackgroundPlaybackStore();
     await bg.initialized;
 
+    await bg.setAutoFocusControl(true);
     await bg.enableWithQueue([_bgFile()]);
     expect(bg.state.controlTarget, ControlTarget.background);
 

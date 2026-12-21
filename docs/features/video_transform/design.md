@@ -64,8 +64,16 @@ remounts the video surface, which used to lose the previous-key memory.
 - A `null` key ("nothing playing": a stop or a transient queue rebuild) is not
   a new media and keeps the session, so re-opening the SAME file through that
   gap keeps its adjustment.
-- A different real key resets; re-reporting the same key — a surface remount —
-  keeps the adjustment.
+- A different real key resets under `once`; under `always` (the default) it
+  carries the whole adjustment into the next video. Re-reporting the same key
+  — a surface remount — always keeps the adjustment.
+
+`VideoTransformState.scope` (`VideoTransformScope.once` / `.always`, default
+`.always`) is the only field that is not part of the picture: `isNeutral`
+ignores it, `resetAll` keeps it, and `setScope` never touches the picture. The
+media tracker always records the key, so switching back to `once` compares
+against the right media. Nothing is persisted: an app restart starts neutral
+whatever the scope.
 
 `video_view.dart` calls `syncMediaKey(mediaKey)` from an effect keyed on the
 key, so the reset never notifies listeners during build.

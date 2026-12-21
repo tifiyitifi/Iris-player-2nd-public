@@ -18,12 +18,12 @@ enum ScenarioKind {
   userSaved,
 
   /// The single 副音 (background) workspace row. It carries the per-entry 副音
-  /// playback STATE (position, repeat/shuffle); its CONTENT is not a scenario
-  /// source but the reserved 「副音备选」tag's VIEW (`TagViewResolver`,
-  /// `ignoreScenario: true`) — the same tag play view the foreground uses, so
-  /// 副音's list is exactly "the videos tagged for 副音". Never shown in the
-  /// saved-scenario list, never deleted through the scenario UI; never drives
-  /// the foreground player.
+  /// playback STATE (position, repeat/shuffle) and, like any scenario, its own
+  /// DEFINITION. Its default SOURCE SET is the reserved 「副音备选」 tag plus a
+  /// source-level mirror of the paired foreground workspace, kept in sync by
+  /// `syncBackgroundScenarioSources` (ADR 0025) and resolved on the 副音 side.
+  /// Never shown in the saved-scenario list, never deleted through the
+  /// scenario UI; never drives the foreground player.
   ///
   /// This is the DEFAULT context's background (paired with the SystemPlaying
   /// workspace). An independent app entry owns its own [entryBackground].

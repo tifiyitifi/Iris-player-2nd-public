@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// Runtime availability rules for settings rows.
 ///
 /// Features fully bound to the metadata-driven era may exist while the
@@ -22,6 +24,11 @@ abstract final class DefVisibility {
   static void registerKey(String key, bool Function() available) {
     _keyRules[key] = available;
   }
+
+  /// Drops an exact-key rule. Tests only: the registry is process-wide, so a
+  /// rule a test registered would keep hiding the row for every later test.
+  @visibleForTesting
+  static void unregisterKey(String key) => _keyRules.remove(key);
 
   static bool isVisible(String key) {
     final exact = _keyRules[key];

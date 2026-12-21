@@ -4,12 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/background_playback/engine/background_playback_engine.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/services/background_sync_logic.dart';
+import 'package:iris/features/background_playback/model/domain/background_mapping.dart';
 import 'package:iris/features/background_playback/model/enum/bg_align_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
 import 'package:iris/features/background_playback/model/enum/control_target.dart';
+import 'package:iris/features/background_playback/model/enum/mapping_action.dart';
+import 'package:iris/features/background_playback/services/bg_projection.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/view/background_runtime_scope.dart';
+import 'package:iris/features/background_playback/view/bg_mapping_scope.dart';
+import 'package:iris/features/background_playback/view/bg_projection_scope.dart';
 import 'package:iris/l10n/app_localizations.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/models/player.dart';
@@ -67,7 +72,12 @@ class _FgProbe {
       );
 }
 
-Widget _harness({required MediaPlayer player, required engine}) =>
+Widget _harness({
+  required MediaPlayer player,
+  required engine,
+  List<MappingSegment> mappings = const <MappingSegment>[],
+  Widget? child,
+}) =>
     InheritedProvider<StoreLocator>.value(
       value: StoreLocator(),
       startListening: (InheritedContext<StoreLocator?> e, StoreLocator value) {
@@ -87,7 +97,12 @@ Widget _harness({required MediaPlayer player, required engine}) =>
             // previous one, so `pumpWidget` would skip the rebuild and a test
             // that re-mounts for a NEW foreground would keep reading the old
             // one.
-            child: BackgroundRuntimeScope(child: const SizedBox.shrink()),
+            child: BgMappingScope(
+              segments: mappings,
+              child: BackgroundRuntimeScope(
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
           ),
         ),
       ),
@@ -150,6 +165,8 @@ void main() {
     /// to land and the direction is observable in `currentIndex`.
     List<String>? bgQueue,
     int bgIndex = 0,
+    List<MappingSegment> mappings = const <MappingSegment>[],
+    Widget? child,
   }) async {
     final List<String> fgNames = foregroundQueue ?? <String>[foreground];
     await usePlayQueueStore().update(
@@ -190,7 +207,12 @@ void main() {
     engine.duration = bgDuration;
     engine.position = Duration(milliseconds: bgPositionMs);
     engine.isPlaying = bgPlaying;
-    await tester.pumpWidget(_harness(player: fg.build(), engine: engine));
+    await tester.pumpWidget(_harness(
+      player: fg.build(),
+      engine: engine,
+      mappings: mappings,
+      child: child,
+    ));
     // Deferred ARB loading rebuilds the subtree once, so settle before reading
     // the mirror's outcome.
     await tester.pumpAndSettle();
@@ -276,7 +298,7 @@ void main() {
 
     final s = useBackgroundPlaybackStore().state;
     expect(s.bgOutOfScope, isTrue);
-    expect(s.bgOwnsControls, isFalse,
+    expect(s.bgTransportTarget, isFalse,
         reason: 'the bar must not keep driving a paused 副音 (original report)');
     expect(s.bgOwnsDisplay, isFalse);
     // The routing PREFERENCE is untouched, so returning restores it.
@@ -296,7 +318,7 @@ void main() {
       loadedBg: _f('b1'),
       bgPlaying: true,
     );
-    expect(useBackgroundPlaybackStore().state.bgOwnsControls, isFalse);
+    expect(useBackgroundPlaybackStore().state.bgTransportTarget, isFalse);
 
     // The foreground plays the anchored media again (an episode switched back).
     // Re-mount the same observer against the new queue, as the player page does
@@ -313,7 +335,7 @@ void main() {
 
     final s = useBackgroundPlaybackStore().state;
     expect(s.bgOutOfScope, isFalse);
-    expect(s.bgOwnsControls, isTrue);
+    expect(s.bgTransportTarget, isTrue);
   });
 
   testWidgets('a foreground switch while out of scope drops the stale alignment',
@@ -580,4 +602,43 @@ void main() {
       );
     });
   });
+
+  testWidgets('the projection sees the saved mapping published above the runtime',
+      (tester) async {
+    BgProjection? captured;
+    await mount(
+      tester,
+      fg: _FgProbe(playing: true, positionMs: 5000),
+      target: ControlTarget.background,
+      anchor: backgroundMediaKey(_f('B.mp4')),
+      foreground: 'B.mp4',
+      loadedBg: _f('b1'),
+      mappings: [
+        MappingSegment(
+          action: MappingAction.playMedia,
+          fgStartMs: 4000,
+          fgEndMs: 8000,
+          bgStorageId: 's1',
+          bgPath: 'Anime/x.mp4',
+          bgStartMs: 1000,
+          bgEndMs: 3000,
+        ),
+      ],
+      child: Builder(builder: (context) {
+        final listenable = BgProjectionScope.maybeOf(context);
+        if (listenable == null) return const SizedBox.shrink();
+        return ValueListenableBuilder<BgProjection?>(
+          valueListenable: listenable,
+          builder: (context, p, _) {
+            captured = p;
+            return const SizedBox.shrink();
+          },
+        );
+      }),
+    );
+
+    expect(captured?.target, isA<BgMappedTarget>(),
+        reason: 'a mapped span must never be drawn as natural playback');
+  });
 }
+

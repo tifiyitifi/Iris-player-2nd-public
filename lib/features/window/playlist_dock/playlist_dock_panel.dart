@@ -32,7 +32,7 @@ class PlaylistDockPanel extends HookWidget {
     // (see 交接 §4 错误 1); switch back to foreground restores the normal queue.
     // Reactively subscribe so flipping the control target rebuilds the dock.
     final bgStore = useBackgroundPlaybackStore();
-    final bgTarget = bgStore.select(context, (s) => s.bgOwnsControls);
+    final bgTarget = bgStore.select(context, (s) => s.bgUiTarget);
     if (bgTarget) {
       return _BackgroundDockBody(isDocked: isDocked, onClose: onClose);
     }
@@ -223,10 +223,7 @@ class _BackgroundDockBody extends HookWidget {
             ),
             Divider(height: 1, color: theme.dividerColor),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: BackgroundQueuePanel(),
-              ),
+              child: BackgroundQueuePanel(dockedPanel: true, onExit: onClose),
             ),
           ],
         ),

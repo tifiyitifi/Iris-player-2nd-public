@@ -21,12 +21,14 @@ import 'package:iris/features/meta_settings/engine/browse_scope_snapshot.dart'
 import 'package:iris/features/media_library/store/use_media_lib_browser_store.dart';
 import 'package:iris/features/media_library/view/content/model/lib_content_item.dart';
 import 'package:iris/features/media_library/view/content/model/media_lib_content_mode.dart';
+import 'package:iris/features/background_playback/services/bg_resolved_play.dart';
 import 'package:iris/features/media_library/view/content/store/use_media_lib_content_store.dart';
 import 'package:iris/features/paginated_browser/data_source/paginated_browser_data_source.dart';
 import 'package:iris/features/paginated_browser/models/generic_browser_models.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
 import 'package:iris/features/scenario_playback/actions/stay_mode_page_action.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/resolver/scenario_resolver.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
@@ -51,6 +53,7 @@ import 'package:iris/features/media_library/services/media_uri.dart';
 import 'package:iris/utils/natural_sort_key.dart';
 import 'package:iris/utils/path_conv.dart';
 import 'package:iris/widgets/dialogs/show_copyable_error_dialog.dart';
+import 'package:iris/widgets/dialogs/show_message_dialog.dart';
 
 /// Default scope of an entry context (§2.3): no-location contexts fall back to
 /// allSources; located contexts default to currentDirRecursive — except
@@ -143,9 +146,22 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
   /// queue-override browser (e.g. the always-on Windows dock).
   final bool queueOverride;
 
+  /// Which playback instance this search belongs to.
+  ///
+  /// A background search is opened from the 副音 panel: its rows play on the
+  /// 副音 runtime and its queue return lands on that instance's override slot.
+  /// Every foreground-override action (play file/folder/results/scenario,
+  /// append, selection overrides) is a no-op there - running it would replace
+  /// the video the user is watching.
+  final ScenarioSurfaceTarget target;
+
+  bool get _isBackgroundTarget =>
+      target == ScenarioSurfaceTarget.background;
+
   MediaSearchDataSource({
     required this.searchContext,
     this.queueOverride = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   }) {
     _scope = defaultScopeFor(
       searchContext,
@@ -356,7 +372,9 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
   bool get supportsCurrentItem => false;
 
   @override
-  bool get supportsSelection => true;
+  // A background search has no selection action: every one it used to offer
+  // (override/append queue) belongs to the foreground workspace.
+  bool get supportsSelection => !_isBackgroundTarget;
 
   /// Virtual merged groups stay tappable (to play) but cannot take part in
   /// multi-selection: their non-playback operations are unsupported.
@@ -830,7 +848,8 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
     parkSearch();
     final browser = useScenarioBrowserStore();
     if (queueOverride) {
-      browser.setQueueOverrideMode(ScenarioBrowserMode.queue);
+      // The addressed instance's slot, never the foreground's.
+      browser.setQueueOverrideMode(ScenarioBrowserMode.queue, target);
       return;
     }
     final navigator = Navigator.of(context);
@@ -851,8 +870,9 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
       final browser = useScenarioBrowserStore();
       if (queueOverride) {
         // Search opened from the playing queue (override panel): return to
-        // the queue IN PLACE without writing the persisted manager mode.
-        browser.setQueueOverrideMode(ScenarioBrowserMode.queue);
+        // the queue IN PLACE without writing the persisted manager mode. The
+        // target keeps a 副音 search from resetting the foreground's slot.
+        browser.setQueueOverrideMode(ScenarioBrowserMode.queue, target);
         return;
       }
       browser.setMode(scenarioMode);
@@ -884,6 +904,11 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
   /// whether a parked session may be resumed.
   bool get isStaleByWorkspaceOverride {
     if (searchContext.scenarioId == null) return false;
+    // The revision is GLOBAL, but a background search is bound to the 副音
+    // workspace: a foreground override says nothing about its results, and
+    // discarding the session for it would lose the user's search on an
+    // unrelated action.
+    if (_isBackgroundTarget) return false;
     return usePlaybackScenarioStore().workspaceOverrideRevision !=
         _workspaceRevisionAtCreation;
   }
@@ -897,6 +922,12 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
   }
 
   Future<void> _onItemTap(BuildContext context, SearchResultItem item) async {
+    // 副音 search: the addressed instance is the background runtime, so a row
+    // tap lands there and never overrides the foreground workspace.
+    if (_isBackgroundTarget) {
+      await _playOnBackground(context, item);
+      return;
+    }
     // Virtual merged groups have no single-file semantics: always play the
     // merge (installing the scenario when it is not the active workspace).
     if (item.isVirtualGroup) {
@@ -929,6 +960,54 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
     } catch (e) {
       if (!context.mounted) return;
       await _showPlayError(context, e);
+    }
+  }
+
+  /// 副音 search row: land the file on the background runtime.
+  ///
+  /// The row resolves in the 副音 workspace this search was opened from, never
+  /// in the foreground's active workspace, and [playBgResolvedItem] owns the
+  /// window slide, the same-file guard and the user-facing refusal messages.
+  Future<void> _playOnBackground(
+      BuildContext context, SearchResultItem item) async {
+    final t = getLocalizations(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (item.isVirtualGroup) {
+      // A merged group stands for several files; 副音 plays real singles only.
+      await showMessageDialog(
+        navigator,
+        title: t.bg_preview_virtual_row_title,
+        message: t.bg_preview_virtual_row_body,
+        type: MessageDialogType.info,
+      );
+      return;
+    }
+    final scenarioId = searchContext.scenarioId;
+    if (scenarioId == null) return;
+    final store = usePlaybackScenarioStore();
+    final resolved = await store.resolveItemByOccurrence(
+      scenarioId: scenarioId,
+      occurrence: PlaybackOccurrenceId(
+        storageId: item.storageId,
+        path: item.path,
+        occurrenceIndex: item.occurrenceIndex ?? 0,
+      ),
+    );
+    if (!context.mounted) return;
+    if (resolved == null) {
+      await _showPlayError(
+        context,
+        t.search_err_cannot_play(
+          item.name,
+          item.available ? t.search_err_not_in_queue : t.search_err_not_in_db,
+        ),
+      );
+      return;
+    }
+    final outcome = await playBgResolvedItem(context, resolved);
+    if (!context.mounted) return;
+    if (outcome == BgResolvedPlayOutcome.played && !_pinned) {
+      parkSearchAndClosePopup(context);
     }
   }
 
@@ -1562,6 +1641,20 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
     SearchResultItem item,
   ) {
     final t = getLocalizations(context);
+    if (_isBackgroundTarget) {
+      // 副音 search: only actions that stay on the addressed instance. The
+      // foreground override/append/open-in-library entries would replace the
+      // video's workspace or leave the 副音 panel.
+      return [
+        _trailingAction(t.search_act_play_single, Icons.playlist_play,
+            (ctx) => _playOnBackground(ctx, item)),
+        ...buildExplorerRevealActions<SearchResultItem>(
+          context: context,
+          item: item,
+          fileOf: _toFileItem,
+        ),
+      ];
+    }
     if (item.isVirtualGroup) {
       // Virtual merges only support playback + navigation — no Override /
       // Append, which would degrade the group to its representative file.
@@ -1711,6 +1804,8 @@ class MediaSearchDataSource extends PaginatedBrowserDataSource<SearchResultItem>
   @override
   List<CustomSelectionAction<SearchResultItem>> buildCustomSelectionActions(
       BuildContext context) {
+    // Nothing in a 副音 search may override or append to the foreground queue.
+    if (_isBackgroundTarget) return const [];
     final overrideQueue = CustomSelectionAction<SearchResultItem>(
       icon: const Icon(Icons.playlist_play),
       label: _isSystemPlayingSearch

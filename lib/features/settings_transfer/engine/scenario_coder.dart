@@ -9,6 +9,7 @@ import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.
 import 'package:iris/features/settings_transfer/engine/section_coder.dart';
 import 'package:iris/features/settings_transfer/model/import_resolution.dart';
 import 'package:iris/features/settings_transfer/model/transfer_item_result.dart';
+import 'package:iris/features/tag_play/model/domain/tag_play_tag.dart';
 import 'package:iris/models/db/db_module.dart';
 import 'package:uuid/uuid.dart';
 
@@ -184,6 +185,33 @@ class ScenarioCoder implements SectionCoder {
               // Round-trip the source's (storageId, path, recursive, kind). An
               // older export has no `sourceKind`; folder is the default.
               final kind = _sourceKindOf(rawKind);
+              if (kind == ScenarioSourceKind.tagMembers) {
+                // A whole-tag source references the tag by its portable uuid
+                // (local ids differ across databases). The tag_play section is
+                // imported BEFORE scenarios, so the tag row already exists.
+                final tag = await _resolveImportedTag(
+                  tagUuid: sm['tagUuid'] as String?,
+                  tagId: sm['tagId'] as int?,
+                );
+                if (tag == null) {
+                  droppedRetiredSources++;
+                  continue;
+                }
+                final key = 'tag:${tag.uuid ?? tag.id}';
+                if (!seenSourceKeys.add(key)) continue;
+                await repo.addSource(
+                  scenarioId: targetId,
+                  storageId: '',
+                  path: '',
+                  recursive: true,
+                  kind: ScenarioSourceKind.tagMembers,
+                  tagId: tag.id,
+                  tagUuid: tag.uuid,
+                  placement: _placementOf(sm['placement']),
+                  createdAt: _dateOf(sm['createdAt']),
+                );
+                continue;
+              }
               final storageId = sm['storageId'] as String? ?? '';
               // Belt-and-braces: a hand-edited export may name a real folder kind
               // but still point at the retired `tag:` identity.
@@ -316,6 +344,33 @@ class ScenarioCoder implements SectionCoder {
   /// Scenario source kinds that a pre-v49 export could carry but the app has
   /// since retired. Their rows are dropped on import, never coerced to folder.
   static const Set<String> _retiredSourceKinds = {'tag'};
+
+  /// Resolves a tag source on import: portable uuid first, then the local id
+  /// (a same-database restore), never the display name (renames and the
+  /// duplicate-append suffix make names ambiguous).
+  ///
+  /// A uuid that does not exist here is authoritative: return null instead of
+  /// falling back to the id, because ids are per-database autoincrements and a
+  /// foreign export's id may name an UNRELATED local tag. Dropping the source
+  /// is the honest outcome; the import report says something was skipped.
+  static Future<TagPlayTag?> _resolveImportedTag({
+    String? tagUuid,
+    int? tagId,
+  }) async {
+    final tags = await DbModule.tagPlayRepo.tags();
+    if (tagUuid != null && tagUuid.isNotEmpty) {
+      for (final tag in tags) {
+        if (tag.uuid == tagUuid) return tag;
+      }
+      return null;
+    }
+    if (tagId != null) {
+      for (final tag in tags) {
+        if (tag.id == tagId) return tag;
+      }
+    }
+    return null;
+  }
 
   /// Maps an exported `sourceKind` enum name back to its value. An older export
   /// (no key) or an unknown name falls back to [ScenarioSourceKind.folder],

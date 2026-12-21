@@ -37,7 +37,7 @@ import 'package:iris/utils/path_conv.dart';
 /// surface was retired — the legacy popup and the scenario browser are the
 /// only queue surfaces now.
 class PlaybackProviderRegistry {
-  static late final ScenarioPlaybackProvider _scenario;
+  static late final ScenarioPlaybackProvider _fgProvider;
   static late final LegacyQueueProvider _legacy;
   static late TagPlayController _tagPlay;
   static BackgroundPlaybackRouter? _bgRouter;
@@ -47,10 +47,13 @@ class PlaybackProviderRegistry {
   static bool _ready = false;
 
   static void init() {
-    _scenario = ScenarioPlaybackProvider();
+    _fgProvider = ScenarioPlaybackProvider();
+    // The 副音 runtime is NOT a second playback provider: its queue is owned
+    // by BackgroundPlaybackStore + BackgroundScenarioPool, and its position
+    // writes go through the explicit bookkeeper helper (ADR 0043).
     _legacy = LegacyQueueProvider();
     _tagPlay = TagPlayController(
-      noTagDelegate: ScenarioNoTagDelegate(_scenario),
+      noTagDelegate: ScenarioNoTagDelegate(_fgProvider),
     );
     _ready = true;
     // A VM rule change must re-resolve an ACTIVE tag view: its snapshot holds
@@ -139,7 +142,7 @@ class PlaybackProviderRegistry {
     _bgRouter = router;
   }
 
-  static ScenarioPlaybackProvider get scenario => _scenario;
+  static ScenarioPlaybackProvider get scenario => _fgProvider;
 
   static LegacyQueueProvider get legacy => _legacy;
 

@@ -20,6 +20,11 @@ import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
 import 'package:iris/features/scenario_playback/actions/stay_mode_page_action.dart';
+import 'package:iris/features/background_playback/services/bg_resolved_play.dart';
+import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
+import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
+import 'package:iris/models/file.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/playback_scenario_store_state.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/store/use_storage_store.dart';
@@ -73,6 +78,10 @@ class PagedScenarioPreviewDataSource
   /// Last seen persisted stay-on-tap flag (reactivity filter for the scenario store).
   bool _lastStayOnTap = false;
 
+  /// Set by [dispose]: an awaited background play must not touch a disposed
+  /// data source (`fetchPage` after dispose would notify a dead listener).
+  bool _disposed = false;
+
   /// Last seen persisted page size (reactivity filter for the scenario store).
   late int _lastPageSize;
   StreamSubscription<PlaybackScenarioStoreState>? _storeSub;
@@ -80,12 +89,20 @@ class PagedScenarioPreviewDataSource
 
   final String scenarioId;
 
+  /// Which playback instance a row tap drives.
+  ///
+  /// The FOREGROUND path overrides the playing workspace and starts foreground
+  /// playback. The 副音 path must never do that (ADR 0034): it lands on the
+  /// resolved file in the 副音 runtime instead (see `playBgResolvedItem`).
+  final ScenarioSurfaceTarget target;
+
   /// Called when the user exits preview mode (back to the management list).
   final VoidCallback onExitPreview;
 
   PagedScenarioPreviewDataSource({
     required this.scenarioId,
     required this.onExitPreview,
+    this.target = ScenarioSurfaceTarget.foreground,
   }) {
     _lastPageSize = _store.state.scenarioPreviewQueuePageSize;
     _lastStayOnTap = _store.state.scenarioPreviewStayOnTap;
@@ -129,6 +146,7 @@ class PagedScenarioPreviewDataSource
 
   @override
   void dispose() {
+    _disposed = true;
     _storeSub?.cancel();
     _vmFailUnsub?.call();
     _vmFailUnsub = null;
@@ -164,6 +182,7 @@ class PagedScenarioPreviewDataSource
 
   @override
   Future<void> fetchPage(int targetPage, int currentSize) async {
+    if (_disposed) return;
     _isLoading = true;
     _isError = false;
     notifyListeners();
@@ -187,6 +206,7 @@ class PagedScenarioPreviewDataSource
       _isError = true;
     }
 
+    if (_disposed) return;
     _isLoading = false;
     notifyListeners();
   }
@@ -236,12 +256,20 @@ class PagedScenarioPreviewDataSource
 
   /// Shared play path for a row tap and a "play from this child" tap: the
   /// preview's stay/close policy and Override confirm apply to both.
+  ///
+  /// The 副音 target has neither: it lands the row on the background runtime
+  /// through its own identity-based path, because the foreground path would
+  /// override the foreground workspace (ADR 0034).
   void _playPreviewItem(
     BuildContext scenario,
     EffectivePlaybackItem item, {
     String? vmStartMediaKey,
     int? vmStartOccurrenceIndex,
   }) {
+    if (target == ScenarioSurfaceTarget.background) {
+      unawaited(_playPreviewItemOnBackground(scenario, item));
+      return;
+    }
     final stay = _store.state.scenarioPreviewStayOnTap;
     final navigator = Navigator.of(scenario);
     ScenarioPlaybackActions.playResolvedItem(
@@ -264,6 +292,22 @@ class PagedScenarioPreviewDataSource
               if (navigator.mounted) navigator.pop();
             },
     );
+  }
+
+  /// 副音 row tap: play the file where the runtime already has it.
+  ///
+  /// Nothing here writes the foreground's workspace or its active scenario,
+  /// and the preview does not close: it is the dock/panel the user is driving.
+  Future<void> _playPreviewItemOnBackground(
+    BuildContext scenario,
+    EffectivePlaybackItem item,
+  ) async {
+    final outcome = await playBgResolvedItem(scenario, item);
+    if (outcome == BgResolvedPlayOutcome.ignored && !_disposed) {
+      // The stream moved under the row: re-resolve so the list shows where the
+      // entries are now.
+      await fetchPage(_currentPage, pageSize);
+    }
   }
 
   // ── Virtual-merged row expansion (mirrors the queue surface) ──
@@ -333,6 +377,31 @@ class PagedScenarioPreviewDataSource
   /// resolver's queue item.
   @override
   bool isCurrentItem(BuildContext context, EffectivePlaybackItem item) {
+    if (target == ScenarioSurfaceTarget.background) {
+      // The 副音 instance's current item is the file its runtime sounds, not
+      // the foreground's occurrence mirror (which belongs to the other queue).
+      final currentFile = useBackgroundPlaybackStore().select(context, (s) {
+        FileItem? natural;
+        if (s.currentIndex >= 0 && s.currentIndex < s.queue.length) {
+          natural = s.queue[s.currentIndex];
+        }
+        return s.mappedFile ?? natural;
+      });
+      if (currentFile == null) return false;
+      final currentKey = backgroundMediaKey(currentFile);
+      final itemKey = item.media.maybeMap(
+        file: (f) => backgroundResolvedMediaKey(
+          storageId: f.storageId,
+          path: f.path,
+          uri: f.uri,
+        ),
+        orElse: () => canonicalKey(
+          item.occurrenceId.storageId,
+          item.occurrenceId.path,
+        ),
+      );
+      return currentKey == itemKey;
+    }
     final currentKey = usePlaybackScenarioStore().select(
       context,
       (s) => s.currentOccurrenceKey,

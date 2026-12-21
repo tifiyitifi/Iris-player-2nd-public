@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
+import 'package:iris/features/video_transform/model/enum/video_transform_scope.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 
 void main() {
@@ -105,10 +106,63 @@ void main() {
       expect(store.state.isNeutral, isTrue);
     });
 
+    test('scope defaults to always', () {
+      expect(VideoTransformStore().state.scope, VideoTransformScope.always);
+    });
+
+    test('always keeps the adjustment across a media change', () {
+      final VideoTransformStore store = VideoTransformStore();
+      store.setFlipHorizontal(true);
+      store.setBrightness(0.5);
+
+      store.syncMediaKey('a');
+      store.syncMediaKey('b');
+
+      expect(store.state.flipHorizontal, isTrue);
+      expect(store.state.brightness, 0.5);
+    });
+
+    test('once resets on a media change', () {
+      final VideoTransformStore store = VideoTransformStore()
+        ..setScope(VideoTransformScope.once);
+      store.setFlipHorizontal(true);
+
+      store.syncMediaKey('a');
+      store.syncMediaKey('b');
+
+      expect(store.state.isNeutral, isTrue);
+      // The reset must not silently flip the scope back.
+      expect(store.state.scope, VideoTransformScope.once);
+    });
+
+    test('switching to once keeps the picture until the next media', () {
+      final VideoTransformStore store = VideoTransformStore();
+      store.setFlipHorizontal(true);
+      store.syncMediaKey('a');
+
+      store.setScope(VideoTransformScope.once);
+      expect(store.state.flipHorizontal, isTrue);
+
+      store.syncMediaKey('b');
+      expect(store.state.isNeutral, isTrue);
+    });
+
+    test('reset all keeps the scope', () {
+      final VideoTransformStore store = VideoTransformStore()
+        ..setScope(VideoTransformScope.once);
+      store.setFlipHorizontal(true);
+
+      store.resetAll();
+
+      expect(store.state.isNeutral, isTrue);
+      expect(store.state.scope, VideoTransformScope.once);
+    });
+
     test(
         'media sync keeps the session across a null gap and resets on a change',
         () {
-      final VideoTransformStore store = VideoTransformStore();
+      final VideoTransformStore store = VideoTransformStore()
+        ..setScope(VideoTransformScope.once);
 
       store.setFlipHorizontal(true);
       // The first report is not a change: a state set before the surface

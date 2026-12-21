@@ -42,7 +42,7 @@ void main() {
     'lib/features/virtual_media/view/vm_sheet.dart | useVmPlaybackStore()':
         'the VM sheet renders the whole playback state',
     'lib/features/video_transform/view/video_transform_panel.dart | store':
-        'the panel renders every field of its own 6-field session store',
+        'the panel renders every field of its own 7-field run-scoped store',
   };
 
   test('no widget takes a whole-state AppState subscription', () {

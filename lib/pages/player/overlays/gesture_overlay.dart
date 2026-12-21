@@ -388,6 +388,8 @@ class GestureOverlay extends HookWidget {
         onTap: gesture.onTap,
         onTapDown: gesture.onTapDown,
         onDoubleTapDown: gesture.onDoubleTapDown,
+        onDoubleTap: gesture.onDoubleTap,
+        onDoubleTapCancel: gesture.onDoubleTapCancel,
         onLongPressStart: gesture.onLongPressStart,
         onLongPressMoveUpdate: gesture.onLongPressMoveUpdate,
         onLongPressEnd: gesture.onLongPressEnd,

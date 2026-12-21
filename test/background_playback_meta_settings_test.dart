@@ -16,7 +16,7 @@ void main() {
       final keys = SettingsCatalog.defs
           .where((d) => d.key.startsWith('background_playback.'))
           .toList();
-      expect(keys, hasLength(31));
+      expect(keys, hasLength(35));
       expect(
         keys.map((d) => d.key),
         containsAll([

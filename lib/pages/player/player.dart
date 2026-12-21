@@ -41,6 +41,8 @@ import 'package:iris/features/background_playback/view/background_video_surface.
 import 'package:iris/features/background_playback/view/player_control_target_scope.dart';
 import 'package:iris/features/background_playback/view/bg_quick_panel_host.dart';
 import 'package:iris/features/background_playback/services/segment_edit_guard.dart';
+import 'package:iris/features/background_playback/services/bg_surface_layout.dart';
+import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/control_group/view/control_group_floating_button.dart';
 import 'package:iris/features/playback_tools/view/frame_tools_float_panel.dart';
@@ -267,6 +269,29 @@ class Player extends HookWidget {
       return tagFeatureActive ? kNoTagSuffix : null;
     }, [tagStatus, tagFeatureActive]);
 
+    // 副音 picture layout: one snapshot for the geometry below. Kept as a
+    // narrowed tuple (never the whole state) so the player rebuilds only when
+    // a layout input changes.
+    final bgSurface = useBackgroundPlaybackStore().select(
+      context,
+      (s) {
+        final current =
+            s.mappedFile ?? (s.currentIndex >= 0 && s.currentIndex < s.queue.length
+                ? s.queue[s.currentIndex]
+                : null);
+        return (
+          layout: s.bgVideoLayout,
+          show: s.showBgVideo,
+          pair: s.bgPairInEffect,
+          ownsDisplay: s.bgOwnsDisplay,
+          hasPicture: current?.type == ContentType.video,
+          pipAnchor: s.bgPipAnchor,
+          pipSize: s.bgPipSizePercent,
+          splitAxis: s.bgSplitAxis,
+          splitPrimary: s.bgSplitPrimaryPercent,
+        );
+      },
+    );
     // 副音 is running: APPEND the background media's name to the bar title in
     // the accent color so the on-state is visible at a glance. The foreground
     // title, queue prefix and tag suffix stay exactly as they are — this is an
@@ -629,17 +654,39 @@ class Player extends HookWidget {
                         (windowSize.height - videoViewSize.height) / 2,
                       )
                     : Offset.zero;
+            // One geometry for both pictures. fullscreen returns the exact
+            // historical foreground rect and a full-area 副音 rect; pip/split
+            // carve the area and degrade to one picture when a pane has no
+            // picture to show.
+            final bool bgSecondPane = bgSurface.layout == BgVideoLayout.fullscreen
+                ? bgSurface.ownsDisplay && bgSurface.show
+                : bgSurface.pair && bgSurface.show;
+            final BgSurfaceLayout surfaceGeometry = resolveBgSurfaceLayout(
+              area: windowSize,
+              naturalForeground: Rect.fromLTWH(
+                videoViewOffset.dx,
+                videoViewOffset.dy,
+                videoViewSize.width,
+                videoViewSize.height,
+              ),
+              naturalFit: effectiveFit,
+              layout: bgSurface.layout,
+              secondPane: bgSecondPane,
+              foregroundHasPicture: file?.type == ContentType.video,
+              backgroundHasPicture: bgSurface.hasPicture,
+              pipAnchor: bgSurface.pipAnchor,
+              pipSizePercent: bgSurface.pipSize,
+              splitAxis: bgSurface.splitAxis,
+              splitPrimaryPercent: bgSurface.splitPrimary,
+            );
             return Stack(
               children: [
                 // Video
-                Positioned(
-                  left: videoViewOffset.dx,
-                  top: videoViewOffset.dy,
-                  width: videoViewSize.width,
-                  height: videoViewSize.height,
+                Positioned.fromRect(
+                  rect: surfaceGeometry.foreground,
                   child: VideoView(
                     mediaKey: file?.uri,
-                    fit: effectiveFit,
+                    fit: surfaceGeometry.foregroundFit,
                   ),
                 ),
                 Positioned.fill(
@@ -655,8 +702,11 @@ class Player extends HookWidget {
                   Positioned.fill(
                     child: Audio(cover: cover),
                   ),
-                // 副音 video surface (renders only while showBgVideo).
-                const BackgroundPlaybackVideoSurface(),
+                // 副音 video surface (fullscreen / pip / split).
+                BackgroundPlaybackVideoSurface(
+                  rect: surfaceGeometry.background,
+                  backdrop: bgSurface.layout != BgVideoLayout.fullscreen,
+                ),
                 BackgroundTargetMediaScope(
                   child: Positioned.fill(
                     child: GestureOverlay(

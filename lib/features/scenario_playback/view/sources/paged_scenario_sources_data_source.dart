@@ -10,9 +10,15 @@ import 'package:iris/features/media_library/model/enum/media_lib_sources.dart';
 import 'package:iris/features/media_library/search/model/search_context.dart';
 import 'package:iris/features/media_library/search/model/search_scope.dart';
 import 'package:iris/features/media_library/search/store/search_browser_store.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/services/bg_resolved_play.dart';
+import 'package:iris/features/background_playback/view/browser/background_source_mode_actions.dart';
 import 'package:iris/features/paginated_browser/models/generic_browser_models.dart';
 import 'package:iris/features/paginated_browser/data_source/paginated_browser_data_source.dart';
+import 'package:iris/features/scenario_playback/actions/scenario_surface_targets.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario_surface_policy.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_exclude_rule.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_explicit_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_source.dart';
@@ -28,6 +34,7 @@ import 'package:iris/features/scenario_playback/scan/commands/scenario_source_sc
 import 'package:iris/features/scenario_playback/store/playback_scenario_store_state.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
 import 'package:iris/features/scenario_playback/view/dialogs/show_override_confirm_dialog.dart';
 import 'package:iris/models/file.dart';
@@ -35,6 +42,7 @@ import 'package:iris/store/use_app_store.dart';
 import 'package:iris/store/use_storage_store.dart';
 import 'package:iris/utils/natural_sort_key.dart';
 import 'package:iris/utils/path_conv.dart';
+import 'package:iris/widgets/dialogs/show_message_dialog.dart';
 
 enum ScenarioManageItemKind { source, exclude, include }
 
@@ -179,11 +187,16 @@ class PagedScenarioSourcesDataSource
   /// Position to restore when returning from the search page (v5-D1/v6-D3).
   final PagedScenarioSourcesRestore? restorePosition;
 
+  /// Which playback instance this manager addresses. Every page switch it
+  /// writes (queue / browse seed / search) goes to this target's slot.
+  final ScenarioSurfaceTarget target;
+
   PagedScenarioSourcesDataSource({
     required this.scenarioId,
     required this.embeddedInStoragesDb,
     this.queueOverride = false,
     this.restorePosition,
+    this.target = ScenarioSurfaceTarget.foreground,
   }) {
     _lastPageSize = _store.state.scenarioManagePageSize;
     _storeSub = _store.stream.listen((state) {
@@ -220,6 +233,19 @@ class PagedScenarioSourcesDataSource
 
   PlaybackScenarioStore get _store => usePlaybackScenarioStore();
 
+  /// The scenario this surface addresses (plain mirror read; the page reloads
+  /// after every mode write, so build-time reads stay current).
+  Scenario? get _surface =>
+      _store.state.scenarios.where((s) => s.id == scenarioId).firstOrNull;
+
+  /// In a synced 副音 source mode the sync owns the rows: the list is
+  /// read-only and the mode menu is the only edit entry (ADR 0033).
+  bool get _sourcesReadOnly =>
+      target == ScenarioSurfaceTarget.background &&
+      (_surface?.effectiveBackgroundSourceMode ??
+              BackgroundSourceMode.tagAndForeground) !=
+          BackgroundSourceMode.custom;
+
   String _storageNameOf(String storageId) =>
       useStorageStore().findById(storageId)?.name ?? storageId;
 
@@ -247,6 +273,24 @@ class PagedScenarioSourcesDataSource
   }
 
   ScenarioManageItem _sourceItem(ScenarioSource s) {
+    if (s.sourceKind == ScenarioSourceKind.tagMembers) {
+      final name = s.tagName ??
+          (s.tagId == null ? 'Tag' : 'Tag ${s.tagId}');
+      return ScenarioManageItem(
+        kind: ScenarioManageItemKind.source,
+        group: ScenarioManageGroup.dirSources,
+        sourceId: s.id,
+        title: name,
+        subtitle: '',
+        sortName: name,
+        containerKey: 'tag:${s.tagUuid ?? s.tagId}',
+        storageName: '',
+        createdAt: s.createdAt,
+        storageId: '',
+        path: null,
+        isFile: false,
+      );
+    }
     final storageName = _storageNameOf(s.storageId);
     final isFile = s.sourceKind == ScenarioSourceKind.file;
     final basename = _basenameOf(s.path, storageName);
@@ -454,11 +498,12 @@ class PagedScenarioSourcesDataSource
     // in IN PLACE — back returns to the queue inside the same panel; no
     // route exists to pop.
     if (queueOverride) {
-      useScenarioBrowserStore().setQueueOverrideMode(ScenarioBrowserMode.queue);
+      useScenarioBrowserStore()
+          .setQueueOverrideMode(ScenarioBrowserMode.queue, target);
       return true;
     }
     // One-shot: manager entered from queue -> back returns to playing queue (in-place).
-    if (useScenarioBrowserStore().consumeManagerEnteredFromQueue()) {
+    if (useScenarioBrowserStore().consumeManagerEnteredFromQueue(target)) {
       useScenarioBrowserStore().setMode(ScenarioBrowserMode.queue);
       return true;
     }
@@ -485,8 +530,26 @@ class PagedScenarioSourcesDataSource
   Future<void> openSearchDialog(
       BuildContext scenario, VoidCallback onSearchInitiated) async {}
 
+  /// A tag source row: a tag collection carries no storage and no folder path.
+  bool _isTagCollectionRow(ScenarioManageItem item) =>
+      item.kind == ScenarioManageItemKind.source &&
+      !item.isFile &&
+      item.storageId == '';
+
   @override
   bool handleItemTap(BuildContext scenario, ScenarioManageItem item) {
+    // A tag collection has no folder of its own: browsing it would open an
+    // empty page. Explain where its members live instead.
+    if (_isTagCollectionRow(item)) {
+      final t = getLocalizations(scenario);
+      unawaited(showMessageDialog(
+        Navigator.of(scenario, rootNavigator: true),
+        title: t.scn_tag_source_row_title,
+        message: t.scn_tag_source_row_body,
+        type: MessageDialogType.info,
+      ));
+      return true;
+    }
     final storageId = item.storageId;
     if (storageId == null) return false;
 
@@ -510,10 +573,26 @@ class PagedScenarioSourcesDataSource
       path = (item.path == null || item.path!.isEmpty) ? null : item.path;
     }
     final browserStore = useScenarioBrowserStore();
-    browserStore
-      ..setBrowseSeed(storageId: storageId, path: path)
-      ..setMode(ScenarioBrowserMode.browse);
+    _openBrowse(browserStore, storageId: storageId, path: path);
     return true;
+  }
+
+  /// Opens Layer-2 browse for [storageId]/[path] on THIS surface.
+  ///
+  /// A queue-override panel renders `queueOverrideModes[target]`, so writing
+  /// the persisted [ScenarioBrowserMode] there does nothing for the panel (and
+  /// moves a concurrently open foreground manager instead).
+  void _openBrowse(
+    ScenarioBrowserStore browserStore, {
+    required String storageId,
+    String? path,
+  }) {
+    browserStore.setBrowseSeed(storageId: storageId, path: path, target: target);
+    if (queueOverride) {
+      browserStore.setQueueOverrideMode(ScenarioBrowserMode.browse, target);
+    } else {
+      browserStore.setMode(ScenarioBrowserMode.browse);
+    }
   }
 
   Future<void> _playManageMedia(
@@ -532,12 +611,20 @@ class PagedScenarioSourcesDataSource
       final parent = parts.length <= 1
           ? null
           : parts.sublist(0, parts.length - 1).join('/');
-      useScenarioBrowserStore()
-        ..setBrowseSeed(storageId: storageId, path: parent)
-        ..setMode(ScenarioBrowserMode.browse);
+      _openBrowse(useScenarioBrowserStore(),
+          storageId: storageId, path: parent);
       return;
     }
     if (!scenario.mounted) return;
+    if (target == ScenarioSurfaceTarget.background) {
+      // A 副音 row belongs to the 副音 runtime; the foreground action would
+      // override the playing workspace (ADR 0034/0036).
+      final outcome = await playBgResolvedItem(scenario, resolved);
+      if (outcome == BgResolvedPlayOutcome.ignored) {
+        unawaited(fetchPage(_currentPage, pageSize));
+      }
+      return;
+    }
     await ScenarioPlaybackActions.playResolvedItem(
       scenario,
       store: _store,
@@ -712,7 +799,14 @@ class PagedScenarioSourcesDataSource
     // Offline-grey audit: search / filter / preview all operate on the saved
     // scenario config + snapshot (rows grey inside the preview); nothing here
     // lists the live tree, so all three stay enabled while offline.
+    final background = _surface;
     return [
+      if (target == ScenarioSurfaceTarget.background && background != null)
+        ...buildBackgroundSourceModeActions(
+          context,
+          scenario: background,
+          onChanged: load,
+        ),
       PageAction(
         icon: const Icon(Icons.search, size: 18),
         label: getLocalizations(context).browser_search,
@@ -731,6 +825,7 @@ class PagedScenarioSourcesDataSource
           scenarioId: scenarioId,
           returnMode: ScenarioBrowserMode.sources,
           queueOverride: queueOverride,
+          target: target,
         ),
       ),
       PageAction(
@@ -746,17 +841,20 @@ class PagedScenarioSourcesDataSource
               }
             : null,
       ),
-      PageAction(
-        icon: const Icon(Icons.cleaning_services_outlined, size: 18),
-        label: getLocalizations(context).scn_dedupe_explicit_action,
-        onPressed: () async {
-          await ScenarioExplicitDedupActions.runWithDialogs(
-            context,
-            scenarioId: scenarioId,
-          );
-          await load();
-        },
-      ),
+      // Deduping explicit includes edits the source set: the sync owns it in
+      // a synced mode.
+      if (!_sourcesReadOnly)
+        PageAction(
+          icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+          label: getLocalizations(context).scn_dedupe_explicit_action,
+          onPressed: () async {
+            await ScenarioExplicitDedupActions.runWithDialogs(
+              context,
+              scenarioId: scenarioId,
+            );
+            await load();
+          },
+        ),
     ];
   }
 
@@ -767,17 +865,18 @@ class PagedScenarioSourcesDataSource
     final explicitItems = await _store.getExplicitItems(scenarioId);
     final searchSources = <SearchSource>[
       for (final s in sources)
-        SearchSource(
-          storageId: s.storageId,
-          path: s.path.isEmpty ? null : s.path,
-          // See paged_scenario_media_data_source: an empty-path folder source
-          // must keep its recursion flag, not collapse to whole-storage.
-          kind: s.sourceKind == ScenarioSourceKind.file
-              ? MediaSourceKind.file
-              : MediaSourceKind.directory,
-          recursive: s.recursive,
-          scenarioSourceId: s.id,
-        ),
+        if (s.sourceKind != ScenarioSourceKind.tagMembers)
+          SearchSource(
+            storageId: s.storageId,
+            path: s.path.isEmpty ? null : s.path,
+            // See paged_scenario_media_data_source: an empty-path folder source
+            // must keep its recursion flag, not collapse to whole-storage.
+            kind: s.sourceKind == ScenarioSourceKind.file
+                ? MediaSourceKind.file
+                : MediaSourceKind.directory,
+            recursive: s.recursive,
+            scenarioSourceId: s.id,
+          ),
     ];
     final searchContext = SearchContext(
       entryContext: SearchEntryContext.scenarioSourcesRoot,
@@ -796,7 +895,7 @@ class PagedScenarioSourcesDataSource
     );
     final b = useScenarioBrowserStore();
     if (queueOverride) {
-      b.setQueueOverrideMode(ScenarioBrowserMode.search);
+      b.setQueueOverrideMode(ScenarioBrowserMode.search, target);
     } else {
       b.setMode(ScenarioBrowserMode.search);
     }
@@ -826,6 +925,8 @@ class PagedScenarioSourcesDataSource
     BuildContext scenario,
     ScenarioManageItem item,
   ) {
+    // The sync owns the rows in a synced mode: no single-row removal.
+    if (_sourcesReadOnly) return const [];
     final t = getLocalizations(scenario);
     // A redundant explicit include is still removed by the same single-row
     // operation; only the label changes so the user sees WHY it is safe to go.
@@ -866,24 +967,33 @@ class PagedScenarioSourcesDataSource
       // Offline-grey: overriding queues live files, so any selected item on a
       // disconnected storage disables the action (Remove below is a pure
       // local-DB op and stays enabled).
-      if (scenarioMode)
+      //
+      // A 副音 surface closes it: overriding the foreground workspace from the
+      // background panel would replace the video the user is watching.
+      if (scenarioMode &&
+          policyFor(target)
+              .allows(ScenarioSurfaceCapability.setAsActiveForeground))
         CustomSelectionAction<ScenarioManageItem>(
           icon: const Icon(Icons.playlist_play, size: 18),
           label: getLocalizations(scenario).scn_play_selected,
           enabledFor: (selected) => selected.every((i) {
+            // A tag collection has no folder spec to queue: its content is
+            // resolved from the tag membership, so this action cannot play it.
+            if (_isTagCollectionRow(i)) return false;
             final id = i.storageId;
             return id == null || useStorageStore().isConnected(id);
           }),
           onPressed: (ctx, selected) => _playSelectedItems(ctx, selected),
         ),
-      CustomSelectionAction<ScenarioManageItem>(
-        icon: const Icon(Icons.remove_circle_outline, size: 18),
-        label: getLocalizations(scenario).scn_remove_selected_from_scenario,
-        onPressed: (ctx, selected) async {
-          await removeAll(selected);
-          return true;
-        },
-      ),
+      if (!_sourcesReadOnly)
+        CustomSelectionAction<ScenarioManageItem>(
+          icon: const Icon(Icons.remove_circle_outline, size: 18),
+          label: getLocalizations(scenario).scn_remove_selected_from_scenario,
+          onPressed: (ctx, selected) async {
+            await removeAll(selected);
+            return true;
+          },
+        ),
     ];
   }
 
@@ -903,6 +1013,9 @@ class PagedScenarioSourcesDataSource
     final dirs = <ScenarioSourceSpec>[];
     for (final item in selected) {
       if (item.kind == ScenarioManageItemKind.exclude) continue;
+      // A tag collection is not a folder: queueing `storage ''/path ''` would
+      // add an empty source spec.
+      if (_isTagCollectionRow(item)) continue;
       final storageId = item.storageId;
       if (storageId == null) continue;
       final path = item.path ?? '';

@@ -25,6 +25,12 @@ abstract class TagPlayTag with _$TagPlayTag {
     /// System-reserved role. Null = plain user tag. Reserved tags cannot be
     /// deleted and their name/role are fixed.
     TagSystemKind? systemKind,
+
+    /// Stable cross-import identity (see `video_tags.uuid`).
+    String? uuid,
+
+    /// Monotonic membership counter (see `video_tags.membership_revision`).
+    @Default(0) int membershipRevision,
   }) = _TagPlayTag;
 
   factory TagPlayTag.fromJson(Map<String, dynamic> json) =>

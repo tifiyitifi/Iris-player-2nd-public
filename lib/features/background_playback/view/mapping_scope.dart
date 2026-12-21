@@ -10,6 +10,7 @@ import 'package:iris/features/background_playback/resolver/mapping_timeline_math
 import 'package:iris/features/background_playback/services/background_file_builder.dart';
 import 'package:iris/features/background_playback/store/use_background_mapping_staging_store.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
+import 'package:iris/features/background_playback/view/bg_mapping_scope.dart';
 import 'package:iris/features/fake_cut/core/fake_cut_background_scope.dart';
 import 'package:iris/features/fake_cut/store/use_fake_cut_store.dart';
 import 'package:iris/features/media_library/model/media_lib/media_node.dart';
@@ -148,7 +149,9 @@ class MappingScope extends HookWidget {
 
     // Timeline (re)load — keyed on the fg file and the mapping switches.
     useEffect(() {
-      final want = mayDrive && fgKey != null;
+      // Loaded whenever mapping is enabled, not only while the driver may act:
+      // the projected slider decorates the parked 副音 file with these bands.
+      final want = mappingEnabled && fgKey != null;
       if (!want) {
         if (timeline.value != null) {
           timeline.value = null;
@@ -187,7 +190,7 @@ class MappingScope extends HookWidget {
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
-      mayDrive,
+      mappingEnabled,
       fgKey,
       fgStorageId,
       fgCanonicalPath,
@@ -395,7 +398,10 @@ class MappingScope extends HookWidget {
       editing,
     ]);
 
-    return child;
+    return BgMappingScope(
+      segments: timeline.value?.segments ?? const <MappingSegment>[],
+      child: child,
+    );
   }
 
   /// Leaves the E 節 override when the foreground moves on.

@@ -19,7 +19,7 @@ abstract interface class BackgroundPlaybackRouter {
 class BackgroundPlaybackRouterImpl implements BackgroundPlaybackRouter {
   @override
   bool get targetIsBackground {
-    return useBackgroundPlaybackStore().state.bgOwnsControls;
+    return useBackgroundPlaybackStore().state.bgUiTarget;
   }
 
   @override

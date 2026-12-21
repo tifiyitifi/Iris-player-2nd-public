@@ -16,6 +16,7 @@ import 'package:iris/features/scenario_playback/model/domain/scenario_sort_spec.
 import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_placement.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/models/store/app_state.dart' show SortBy, SortOrder;
@@ -171,6 +172,9 @@ class ScenarioPlaybackActions {
 
   /// Plays a resolved effective item through the SystemPlaying workspace.
   /// See [ScenarioResolvedActions.playResolvedItem].
+  ///
+  /// Foreground only: the 副音 surface plays a row through
+  /// `playBgResolvedItem` (ADR 0034).
   static Future<void> playResolvedItem(
     BuildContext context, {
     required PlaybackScenarioStore store,
@@ -181,6 +185,7 @@ class ScenarioPlaybackActions {
     String? vmStartMediaKey,
     int? vmStartOccurrenceIndex,
     VoidCallback? onExitAfterPlay,
+    ScenarioSurfaceTarget target = ScenarioSurfaceTarget.foreground,
   }) =>
       ScenarioResolvedActions.playResolvedItem(
         context,
@@ -189,6 +194,7 @@ class ScenarioPlaybackActions {
         item: item,
         previewSort: previewSort,
         forceConfirmIfNotPlaying: forceConfirmIfNotPlaying,
+        target: target,
         vmStartMediaKey: vmStartMediaKey,
         vmStartOccurrenceIndex: vmStartOccurrenceIndex,
         onExitAfterPlay: onExitAfterPlay,

@@ -7,6 +7,7 @@ import 'package:iris/features/app_identity/store/use_app_identity_store.dart';
 import 'package:iris/features/meta_settings/engine/playback_resume.dart';
 import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
+import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/tag_play/playback/tag_play_controller.dart';
@@ -153,6 +154,8 @@ class AppIdentityActions {
     // Shared entries use the DEFAULT 副音 workspace (their fg/bg pair is the
     // default one).
     await scenarioStore.ensureBackgroundWorkspace();
+    // Workspace activation is an explicit source-sync event (ADR 0042).
+    await syncBackgroundWorkspaceSources();
     await ScenarioPlaybackActions.switchPlaybackContext(ws.id,
         autoplay: autoplay);
     return ActivationResult.activated;
@@ -230,6 +233,9 @@ class AppIdentityActions {
     if (scenarioStore.state.activeScenarioId != ws.id) {
       await scenarioStore.setActiveScenario(ws.id);
     }
+    // The active-entry pointer was flipped by the caller before the workspace
+    // work above (see [activateEntry]); the new pair syncs on activation.
+    await syncBackgroundWorkspaceSources();
     // The active-entry pointer was flipped by the caller before the
     // workspace work above (see [activateEntry]).
 
@@ -267,6 +273,8 @@ class AppIdentityActions {
       if (store.state.activeEntryId != null) {
         await store.setActiveEntry(null);
       }
+      // Returning to the default pair is an explicit source-sync event.
+      await syncBackgroundWorkspaceSources();
       _log.i('default SystemPlaying workspace selected before generic resume');
     } catch (e, s) {
       _log.e('restoreDefaultBeforeResume failed: $e', e, s);

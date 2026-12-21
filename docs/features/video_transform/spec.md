@@ -7,6 +7,8 @@ One EARS requirement per sentence. The register that holds them is `rules.md`.
 - WHEN the user opens the player's More menu, THE SYSTEM SHALL offer a
   "picture adjustment" entry that opens the panel.
 - THE SYSTEM SHALL keep the entry available on both backends.
+- WHEN the desktop PotPlayer keyboard scheme receives Alt+V (the default),
+  THE SYSTEM SHALL open the panel.
 
 ## Orientation
 
@@ -27,15 +29,29 @@ One EARS requirement per sentence. The register that holds them is `rules.md`.
 
 ## Lifetime
 
-- THE SYSTEM SHALL hold picture adjustment per session only.
-- WHEN the media changes, THE SYSTEM SHALL return the picture to neutral.
-- WHEN the app restarts, THE SYSTEM SHALL start neutral.
+- THE SYSTEM SHALL keep picture adjustment out of storage, so an app restart
+  starts neutral.
+- THE SYSTEM SHALL scope the adjustment to either one playback or every
+  playback, defaulting to every playback.
+- WHEN the media changes under the once scope, THE SYSTEM SHALL return the
+  picture to neutral.
+- WHEN the media changes under the always scope, THE SYSTEM SHALL keep the
+  whole adjustment.
+- WHEN the scope changes from always to once, THE SYSTEM SHALL keep the
+  current picture and reset only on the next media change.
 - WHEN the user resets, THE SYSTEM SHALL restore neutral for the named field,
-  or for all fields.
+  or for all fields, without changing the scope.
 - WHEN a field is at its default, THE SYSTEM SHALL disable that field's reset
   action.
 - WHEN a per-field reset is invoked, THE SYSTEM SHALL leave every other field
   unchanged.
+
+## Panel
+
+- WHEN the panel opens, THE SYSTEM SHALL show the scope selector and a
+  collapsible explanation of the feature and its shortcut.
+- WHEN the scope selector changes, THE SYSTEM SHALL write the store without
+  touching the picture.
 
 ## Saved frame
 

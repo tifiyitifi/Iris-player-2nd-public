@@ -9,6 +9,7 @@ import 'package:iris/features/osd/engine/osd_texts.dart';
 import 'package:iris/features/osd/engine/show_player_osd.dart';
 import 'package:iris/features/paginated_browser/widgets/list_keyboard_scope.dart';
 import 'package:iris/features/screen_lock/store/use_screen_lock_store.dart';
+import 'package:iris/app_shutdown.dart';
 import 'package:iris/features/window/playlist_dock/resolve_playlist_dock.dart';
 import 'package:iris/features/windows/desktop_keyboard/controller/resolve_keyboard_scheme.dart';
 import 'package:iris/features/windows/desktop_keyboard/executor/potplayer_key_executor.dart';
@@ -91,13 +92,15 @@ KeyboardEvent useKeyboard({
     // buttons too).
     if (SegmentEditGuard.transportFrozen) {
       if (event is! KeyDownEvent) return;
+      // Same shutdown fence as the normal transport path below.
+      if (AppShutdown.isActive) return;
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.space ||
           key == LogicalKeyboardKey.mediaPlayPause) {
         if (player.isPlaying) {
-          player.pause();
+          await player.pause();
         } else {
-          player.play();
+          await player.play();
         }
       } else if (key == LogicalKeyboardKey.arrowLeft) {
         await player.backward(5);
@@ -208,15 +211,21 @@ KeyboardEvent useKeyboard({
         // 播放 | 暂停
         case LogicalKeyboardKey.space:
         case LogicalKeyboardKey.mediaPlayPause:
+          // The window close keeps the tree mounted while it disposes the
+          // player (see AppShutdown): a transport key landing in that gap must
+          // not touch a disposed backend.
+          if (AppShutdown.isActive) break;
           showControl();
           // One flag owner: while 副音 owns the controls this player IS the
           // 副音 engine, so the pause belongs to `bgAutoPlay` (the foreground
           // preference must stay untouched).
           setActiveTransportFlag(context, playing: !player.isPlaying);
+          // Awaited: play() can re-open the media; a second toggle must not
+          // race into that open.
           if (player.isPlaying) {
-            player.pause();
+            await player.pause();
           } else {
-            player.play();
+            await player.play();
           }
           break;
         // 上一个

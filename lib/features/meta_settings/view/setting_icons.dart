@@ -63,6 +63,34 @@ abstract final class SettingIcons {
   static IconData? resolve(String? iconKey) =>
       iconKey == null ? null : _map[iconKey];
 
+  /// Group-index icons. One entry per `groupHeaderKey`; the register test
+  /// `every group key resolves an index icon` keeps a new group from shipping
+  /// as a generic gear.
+  static const Map<String, IconData> _groupMap = <String, IconData>{
+    'group_playback': Icons.play_circle_outline_rounded,
+    'group_gestures': Icons.touch_app_rounded,
+    'group_virtual_media': Icons.video_collection_rounded,
+    'group_background_playback': Icons.picture_in_picture_alt_rounded,
+    'group_desktop_tools': Icons.keyboard_rounded,
+    'group_desktop_hover': Icons.mouse_rounded,
+    'group_center_zone': Icons.center_focus_strong_rounded,
+    'group_appearance': Icons.palette_outlined,
+    'group_data': Icons.storage_rounded,
+    'group_titles': Icons.title_rounded,
+    'group_warnings': Icons.warning_amber_rounded,
+    'group_osd': Icons.info_outline_rounded,
+    'group_scan': Icons.travel_explore_rounded,
+    'group_advanced': Icons.tune_rounded,
+    'group_tag_play': Icons.label_outline_rounded,
+    'group_screenshots': Icons.photo_camera_outlined,
+  };
+
+  static IconData groupIcon(String groupId) =>
+      _groupMap[groupId] ?? Icons.settings_rounded;
+
+  /// Every grouped key with an icon - used by the register test.
+  static Iterable<String> get groupKeys => _groupMap.keys;
+
   /// Every resolved iconKey — used by the residue guard test to keep the map
   /// free of entries whose def was retired.
   static Iterable<String> get keys => _map.keys;

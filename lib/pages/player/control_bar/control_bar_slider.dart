@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
+import 'package:iris/features/background_playback/services/bg_mapping_bands.dart';
 import 'package:iris/features/background_playback/services/bg_seek_window.dart';
 import 'package:iris/features/background_playback/services/bg_vm_visibility.dart';
+import 'package:iris/features/background_playback/services/bg_projection.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
+import 'package:iris/features/background_playback/view/bg_mapping_scope.dart';
+import 'package:iris/features/background_playback/view/bg_projected_slider.dart';
+import 'package:iris/features/background_playback/view/bg_projection_scope.dart';
+import 'package:iris/features/background_playback/view/control_target_indicator.dart';
 import 'package:iris/features/virtual_media/interaction/controller/virtual_seek_handler.dart';
 import 'package:iris/features/virtual_media/interaction/ui/vm_drag_preview_overlay.dart';
 import 'package:iris/features/virtual_media/interaction/ui/vm_dual_time.dart';
@@ -69,10 +75,20 @@ class ControlBarSlider extends HookWidget {
     // slider's range assertions (red-text bug). Treat it as foreground always.
     final vmItemRaw = useVmPlaybackStore().select(context, (s) => s.item);
     final bgRaw = useBackgroundPlaybackStore()
-        .select(context, (s) => s.bgOwnsControls);
+        .select(context, (s) => s.bgUiTarget);
     final bgIsControl = !disabled && bgRaw;
+    // The seek window is file-local to the ENGINE's open file: it only applies
+    // while the published view is that engine (a parked pair publishes the
+    // foreground view, so its window would clamp the wrong file).
+    final bgIsTransportTarget = !disabled &&
+        useBackgroundPlaybackStore()
+            .select(context, (s) => s.bgTransportTarget);
     final vmItem = vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsControl);
     final vmMarks = useMemoized(() => computeVmScrubberMarks(vmItem), [vmItem]);
+    // The parked projection, slider-local: it replaces the DISPLAYED axis and
+    // the seek surface only. Everything else (transport, capabilities, menus)
+    // stays the surrounding foreground view.
+    final projected = useBgProjectedSliderView(context, enabled: !disabled);
     // Vertical boundary ticks, user-tinted via `virtualmedia.markTickColor`
     // (opaque white default) with per-side extent from `vmMarkTickExtent`
     // (7px default, 0 = flush with the axis).
@@ -93,15 +109,56 @@ class ControlBarSlider extends HookWidget {
         buffer: player.buffer,
       ),
     );
+    // The displayed axis: the projection while parked, the player otherwise.
+    final Duration position = projected?.position ?? progress.position;
+    final Duration duration = projected?.duration ?? progress.duration;
+    final Duration buffer = projected?.buffer ?? progress.buffer;
+
+    // Saved-mapping bands on the file the bar is showing: the segments
+    // published by MappingScope above the runtime, clipped to this file. The
+    // projection is read without a subscription - the slider already rebuilds
+    // on every position tick, and the bands are decoration over the same axis.
+    final mappingSegments = BgMappingScope.maybeOf(context);
+    final bgProjectionNow = BgProjectionScope.maybeOf(context)?.value;
+    final mappingBands = useMemoized<List<({double start, double end})>>(
+      () {
+        if (!bgIsControl) return const <({double start, double end})>[];
+        final bgState = useBackgroundPlaybackStore().state;
+        final queue = bgState.queue;
+        int fileIndex = bgState.currentIndex;
+        if (!bgIsTransportTarget) {
+          final p = bgProjectionNow;
+          final target = p?.target;
+          if (p == null || target is! BgNaturalTarget) return const [];
+          fileIndex = target.fileIndex;
+        }
+        if (fileIndex < 0 || fileIndex >= queue.length) return const [];
+        final file = queue[fileIndex];
+        return computeBgMappingBands(
+          mappings: mappingSegments ?? const [],
+          fileStorageId: file.storageId,
+          filePath: file.path.join('/'),
+          fileDurationMs: duration.inMilliseconds,
+        );
+      },
+      [
+        bgIsControl,
+        bgIsTransportTarget,
+        bgProjectionNow,
+        mappingSegments,
+        duration,
+      ],
+    );
 
     final player = context.read<MediaPlayer>();
     final play = player.play;
     final pause = player.pause;
-    final seek = player.seek;
+    final seek = projected?.seek ?? player.seek;
     // Release-at-the-end commits through the explicit "finish this item" seek so
     // it may land ON `duration` and advance; every live tick stays inside the
-    // tail guard.
-    final finishSeek = player.finishSeek ?? player.seek;
+    // tail guard. A projected release always commits through its one-shot.
+    final finishSeek =
+        projected?.finishSeek ?? player.finishSeek ?? player.seek;
 
     // Live drag seeks are throttled (same 120ms contract as the circle slider /
     // ring dial) and the FINAL position is committed explicitly on release:
@@ -129,20 +186,20 @@ class ControlBarSlider extends HookWidget {
     final vmPreview =
         showVmPreview ? vmSeekHandler.preview(dragTickMs.value!.toInt()) : null;
 
-    final double max = progress.duration.inMilliseconds.toDouble();
+    final double max = duration.inMilliseconds.toDouble();
     // 副音 control target + published window (仅当前 + 高同步): resolve through
     // the SAME helper as the circle slider / ring dial so the axis and the
     // buffer agree, and an empty/inverted window can never invert the Slider's
     // bounds. The adapter clamps the commit too; this caps the visible track so
     // both limits read as limit stops.
-    final bgBounds = bgIsControl
+    final bgBounds = bgIsTransportTarget
         ? useBackgroundPlaybackStore().select(
             context, (s) => (s.bgSeekFloorLocalMs, s.bgSeekCeilingLocalMs))
         : null;
     final BgSeekWindow? bgWindow = bgBounds == null
         ? null
         : resolveBgSeekWindow(
-            duration: progress.duration,
+            duration: duration,
             floorMs: bgBounds.$1,
             ceilingMs: bgBounds.$2,
           );
@@ -153,22 +210,22 @@ class ControlBarSlider extends HookWidget {
     // Slider requires min < max; keep a hair of span for an empty window.
     if (sliderMax <= sliderMin) sliderMax = sliderMin + 1.0;
     final double positionValue =
-        progress.position.inMilliseconds.toDouble().clamp(sliderMin, sliderMax);
+        position.inMilliseconds.toDouble().clamp(sliderMin, sliderMax);
     // The 副音 view reports buffer == duration (no secondary buffer tracking)
     // and the window ceiling can sit BELOW the file duration, so the buffer
     // MUST be clamped to the slider's own max — otherwise Slider asserts
     // `secondaryTrackValue` is out of [min, max] (the red-screen crash).
     final double bufferValue =
-        progress.buffer.inMilliseconds.toDouble().clamp(sliderMin, sliderMax);
+        buffer.inMilliseconds.toDouble().clamp(sliderMin, sliderMax);
 
     // B-scheme dual time (virtual-merged only): left column shows
     // totalPos/subPos, right column totalDur/subDur. The axis and all seeks
     // stay on the merged total; this only derives the sub companion rows.
-    // `progress.position` is already the frozen virtual target while a segment
+    // `position` is already the frozen virtual target while a segment
     // switch is in flight, so locating from it never flashes a stale file.
     // Labels use the sync-aligned display values; the axes keep raw ms.
     final vmSync = useAppStore().select(context, (s) => s.vmDualTimeSync);
-    final vmDual = VmDualTime.resolve(vmItem, progress.position.inMilliseconds,
+    final vmDual = VmDualTime.resolve(vmItem, position.inMilliseconds,
         sync: vmSync);
     final Duration vmTotalPos = Duration(milliseconds: vmDual.displayVirtualMs);
     final Duration? vmSubPos =
@@ -239,6 +296,8 @@ class ControlBarSlider extends HookWidget {
                     trackHeight: 4,
                     trackShape: _CustomTrackShape(
                       marks: vmMarks.isEmpty ? null : vmMarks,
+                      bands: mappingBands,
+                      bandColor: kBackgroundTargetColor.withValues(alpha: 0.45),
                       tickColor: Color(vmTickArgb),
                       tickExtent: vmTickExtent.toDouble(),
                       failedColor: Theme.of(context).colorScheme.error,
@@ -270,7 +329,7 @@ class ControlBarSlider extends HookWidget {
                             seek(Duration(
                               milliseconds: clampSeekTargetMs(
                                 ms,
-                                progress.duration.inMilliseconds,
+                                duration.inMilliseconds,
                               ),
                             ));
                           },
@@ -283,7 +342,9 @@ class ControlBarSlider extends HookWidget {
                             seekThrottle.reset();
                             showControl?.call();
                             useScrubDragStore().beginSeek(ScrubOwners.linearSlider);
-                            pause();
+                            // The parked projection commits to 副音: leave the
+                            // foreground transport alone.
+                            if (projected == null) pause();
                           },
                     onChangeEnd: disabled
                         ? null
@@ -315,16 +376,18 @@ class ControlBarSlider extends HookWidget {
                                 // threshold and the exact end still lands on the
                                 // release point and plays the tail out.
                                 final int durationMs =
-                                    progress.duration.inMilliseconds;
-                                final commit = isSeekReleaseFinish(ms, durationMs)
-                                    ? finishSeek
-                                    : seek;
+                                    duration.inMilliseconds;
+                                final commit = projected != null
+                                    ? projected.finishSeek
+                                    : isSeekReleaseFinish(ms, durationMs)
+                                        ? finishSeek
+                                        : seek;
                                 commit(Duration(milliseconds: ms));
                               }
                             }
                             dragStartMs.value = null;
                             dragTickMs.value = null;
-                            if (autoPlay) {
+                            if (projected == null && autoPlay) {
                               play();
                             }
                             useScrubDragStore().endSeek(ScrubOwners.linearSlider);
@@ -337,7 +400,7 @@ class ControlBarSlider extends HookWidget {
           Visibility(
             visible: !disabled && showTimeLabels,
             child: VmDualTimeColumn(
-              total: progress.duration,
+              total: duration,
               sub: vmSubDur,
               format: formatDurationToMinutes,
               totalStyle: TextStyle(color: color, height: 2),
@@ -368,6 +431,8 @@ class ControlBarSlider extends HookWidget {
 class _CustomTrackShape extends RoundedRectSliderTrackShape {
   const _CustomTrackShape(
       {this.marks,
+      this.bands,
+      this.bandColor,
       this.tickColor,
       this.tickExtent = kVmTickExtentDefault,
       this.failedColor});
@@ -375,6 +440,12 @@ class _CustomTrackShape extends RoundedRectSliderTrackShape {
   /// Virtual-media segment marks; null (or empty) when no VM session is
   /// active — the track renders exactly as before.
   final VmScrubberMarks? marks;
+
+  /// Saved-mapping spans on the displayed file, as fractions of its duration.
+  final List<({double start, double end})>? bands;
+
+  /// Fill color for [bands].
+  final Color? bandColor;
 
   /// Vertical boundary tick color (PotPlayer-style white-ish bars).
   final Color? tickColor;
@@ -448,6 +519,27 @@ class _CustomTrackShape extends RoundedRectSliderTrackShape {
     );
 
     _paintVmMarks(context.canvas, trackRect);
+    _paintBands(context.canvas, trackRect);
+  }
+
+  /// Saved-mapping bands: the part of this file a saved A/P/B timeline uses.
+  void _paintBands(Canvas canvas, Rect trackRect) {
+    final bands = this.bands;
+    final color = bandColor;
+    if (bands == null || bands.isEmpty || color == null) return;
+    final w = trackRect.width;
+    final paint = Paint()..color = color;
+    for (final band in bands) {
+      final left = trackRect.left + band.start * w;
+      final right = trackRect.left + band.end * w;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(left, trackRect.top - 1, right, trackRect.bottom + 1),
+          Radius.circular(trackRect.height / 2),
+        ),
+        paint,
+      );
+    }
   }
 
   /// PotPlayer-style segment decoration on top of the track: red spans for
@@ -488,3 +580,4 @@ class _CustomTrackShape extends RoundedRectSliderTrackShape {
     }
   }
 }
+

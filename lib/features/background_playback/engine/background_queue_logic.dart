@@ -12,8 +12,7 @@ String backgroundMediaKey(FileItem file) =>
     canonicalProgressKey(file.storageId, file.path, uri: file.uri);
 
 /// Canonical playback identity of a candidate STREAM entry (the resolver's
-/// `MediaFile`), without building the playback `FileItem` for it.
-///
+/// `MediaFile`), without building the playback `FileItem` for it.///
 /// MUST agree with [backgroundMediaKey] applied to the FileItem
 /// `backgroundFileItemFromMediaFile` builds for the same entry: the window uses
 /// this to locate the remembered/playing item across the WHOLE stream, and
@@ -25,6 +24,19 @@ String backgroundMediaKey(FileItem file) =>
 /// carry the same raw uri.
 String backgroundItemMediaKey(MediaFile f) =>
     canonicalProgressKey(f.storageId, f.path, uri: f.uri);
+
+/// Canonical key of a RESOLVED row's media, in the SAME space as
+/// [backgroundMediaKey].
+///
+/// A SAF single pick's occurrence path IS its document uri, so keying the row
+/// with `canonicalKey(storageId, occurrencePath)` would miss the uri fallback
+/// the queue side uses and the row would never highlight.
+String backgroundResolvedMediaKey({
+  required String storageId,
+  required List<String> path,
+  String? uri,
+}) =>
+    canonicalProgressKey(storageId, path, uri: uri);
 
 /// The `media_nodes.path` form of a background candidate: its storage-relative
 /// path, or its SAF document uri when the path is empty.
@@ -107,3 +119,17 @@ abstract final class BackgroundQueueLogic {
     return 0;
   }
 }
+
+/// The resolved durations that still belong to [queue].
+///
+/// `useFuture` PRESERVES the previous data when its future changes, so right
+/// after a queue rebuild the OLD queue's durations are still readable. Queue
+/// identity is the only reliable owner check: a duration backfill recreates
+/// the future with the SAME queue and may keep serving its data, while a new
+/// queue must stand down (unknown durations) until its own resolve completes.
+List<int> resolvedDurationsForQueue({
+  required List<int>? resolved,
+  required Object? resolvedFor,
+  required Object queue,
+}) =>
+    identical(resolvedFor, queue) ? (resolved ?? const <int>[]) : const <int>[];

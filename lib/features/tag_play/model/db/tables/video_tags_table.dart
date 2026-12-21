@@ -33,4 +33,15 @@ class VideoTagsTable extends Table {
   /// never be deleted and whose name/role are fixed (the role is the
   /// identity — never match reserved tags by display name). Added v25.
   TextColumn get systemKind => textEnum<TagSystemKind>().nullable()();
+
+  /// Stable cross-import identity. Autoincrement ids are local to one
+  /// database, so a scenario source (and the settings-transfer round trip)
+  /// must reference a tag by this value, never by [id]. Added v56.
+  TextColumn get uuid => text().nullable()();
+
+  /// Monotonic membership counter. Bumped in the same transaction as every
+  /// membership write, including removals and the retention sweep — the
+  /// persisted scenario generation includes it so a deleted member invalidates
+  /// the cached queue on every window. Added v56.
+  IntColumn get membershipRevision => integer().withDefault(const Constant(0))();
 }

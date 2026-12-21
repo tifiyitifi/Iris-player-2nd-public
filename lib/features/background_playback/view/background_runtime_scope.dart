@@ -8,6 +8,7 @@ import 'package:iris/features/background_playback/background_playback_gate.dart'
 import 'package:iris/features/background_playback/engine/background_playback_engine.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/engine/background_scope_logic.dart';
+import 'package:iris/features/background_playback/engine/bg_transport_hold.dart';
 import 'package:iris/features/background_playback/hooks/use_foreground_scope_key.dart';
 import 'package:iris/features/background_playback/model/enum/bg_align_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart';
@@ -20,9 +21,14 @@ import 'package:iris/features/background_playback/services/current_foreground_me
 import 'package:iris/features/background_playback/view/bg_align_dialog.dart';
 import 'package:iris/features/background_playback/view/bg_continuation_dialog.dart';
 import 'package:iris/features/virtual_media/interaction/controller/foreground_window_resolver.dart';
+import 'package:iris/features/background_playback/model/domain/background_mapping.dart';
 import 'package:iris/features/background_playback/services/background_sync_logic.dart';
+import 'package:iris/features/background_playback/services/bg_projection_notifier.dart';
+import 'package:iris/features/background_playback/services/projection_offset_memory.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/view/bg_duration_probe_observer.dart';
+import 'package:iris/features/background_playback/view/bg_mapping_scope.dart';
+import 'package:iris/features/background_playback/view/bg_projection_scope.dart';
 import 'package:iris/features/background_playback/view/bg_queue_sync_observer.dart';
 import 'package:iris/features/fake_cut/core/fake_cut_background_scope.dart';
 import 'package:iris/features/fake_cut/store/use_fake_cut_store.dart';
@@ -117,6 +123,11 @@ class BackgroundRuntimeScope extends HookWidget {
     // window's one (see the pin effect below).
     final alignOffsetAnchorKey =
         bg.select(context, (s) => s.alignOffsetAnchorKey);
+    // The row the seek was issued from. Two occurrences may share one media key
+    // under `DuplicatePolicy.allowDuplicate`, so the key alone cannot say WHICH
+    // prefix the pin belongs to.
+    final alignOffsetAnchorIndex =
+        bg.select(context, (s) => s.alignOffsetAnchorIndex);
     final alignOffsetSeq = bg.select(context, (s) => s.alignOffsetSeq);
     // One-shot cross-file continuation (natural completion / empty alignment)
     // under BgExhaustedAction.nextBg.
@@ -595,6 +606,14 @@ class BackgroundRuntimeScope extends HookWidget {
           transportRetry.value = null;
           return null;
         }
+        // A queue move / frame step owns the pause it caused: do not copy it
+        // onto the video. Cleared by the next explicit user transport.
+        if (BgTransportHold.instance.isHeld) {
+          _mirrorLog.d('transport hold: step/frame owns the pause');
+          transportRetry.value?.cancel();
+          transportRetry.value = null;
+          return null;
+        }
         // 副音 controls the panel → the foreground follows it.
         //
         // The slave's autoplay flag must follow too: both hooks re-play
@@ -685,9 +704,21 @@ class BackgroundRuntimeScope extends HookWidget {
     // non-positive entry is UNKNOWN — never "0 ms of media" — and is marked so
     // the position mapping stands down instead of acting on a fabricated
     // position (see [BgQueueTimeline.tryVirtualPositionOf]).
+    //
+    // `useFuture` keeps the PREVIOUS queue's data while a new future runs, so
+    // the resolved list is only used for the queue it was resolved for: after
+    // a reorder the old durations would otherwise map the new order.
+    final durationsForQueue = useRef<List<FileItem>?>(null);
+    if (durationsFuture.connectionState == ConnectionState.done) {
+      durationsForQueue.value = queue;
+    }
     final timeline = useMemoized(
       () {
-        final base = durationsFuture.data ?? const <int>[];
+        final base = resolvedDurationsForQueue(
+          resolved: durationsFuture.data,
+          resolvedFor: durationsForQueue.value,
+          queue: queue,
+        );
         final d = <int>[
           for (var i = 0; i < queue.length; i++) i < base.length ? base[i] : 0,
         ];
@@ -701,7 +732,14 @@ class BackgroundRuntimeScope extends HookWidget {
         };
         return BgQueueTimeline(d, unknownIndices: unknown);
       },
-      [durationsFuture.data, queue, currentIndex, engine.duration],
+      [
+        durationsFuture.data,
+        // A new future with the same data still invalidates the owner check.
+        durationsFuture.connectionState,
+        queue,
+        currentIndex,
+        engine.duration,
+      ],
     );
 
     // ── Session alignment offset: FILE-LOCAL → queue-VIRTUAL (PINNED) ──
@@ -735,6 +773,10 @@ class BackgroundRuntimeScope extends HookWidget {
       final int? anchorIndex = resolveAlignAnchorIndex(
         anchorKey: anchorKey,
         queueKeys: queueKeys,
+        // The row the pin was recorded for wins over a key lookup: a duplicated
+        // media appears at several indices and `indexOf` would answer the first
+        // one (see [resolveAlignAnchorIndex]).
+        preferredIndex: alignOffsetAnchorIndex,
         // No key yet means no pin yet: the aligned file is the OPEN one.
         fallbackIndex: anchorKey == null ? currentIndex : null,
       );
@@ -775,6 +817,65 @@ class BackgroundRuntimeScope extends HookWidget {
     final suppressUntil = useRef(DateTime.fromMillisecondsSinceEpoch(0));
     final lockOffsetMs = useRef(0);
     final lockOffsetReady = useRef(false);
+    // Display memory (P2): the last pair offset survives a 作用范围 miss so the
+    // projected bar can keep following the foreground; only a queue rebuild or
+    // an explicit restart drops it. The seek mapping never reads it.
+    final projectionOffset = useMemoized(ProjectionOffsetMemory.new, const []);
+    projectionOffset.update(
+      queueIdentity: queue,
+      runSeq: bgRunSeq,
+      offsetReady: alignVirtualOffset != null || lockOffsetReady.value,
+      offsetMs: alignVirtualOffset ?? lockOffsetMs.value,
+    );
+    // The 副音-target projection for the shared slider (P5). Created HERE so
+    // the durations and timeline are the runtime's own, and published through
+    // [BgProjectionScope] because the consuming control scope may build
+    // without this widget. Fed by an INDEPENDENT effect: the mirror effects
+    // return early exactly in the parked states the projection is for (scope
+    // stand-down, run/restart resets, an opening file, a suppressed window, an
+    // unknown virtual position, scrubbing), so feeding it from the sample path
+    // would freeze the bar outside 作用范围. Pure math - no extra DB read.
+    final projectionNotifier = useMemoized(BgProjectionNotifier.new, const []);
+    useEffect(() => () => projectionNotifier.dispose(), const []);
+    // The saved-timeline segments published by [MappingScope] above (empty
+    // when no timeline is loaded): the projection must see the same mapping
+    // the driver does, and a mapped span must never be drawn as natural
+    // playback.
+    final mappingSegments =
+        BgMappingScope.maybeOf(context) ?? const <MappingSegment>[];
+    useEffect(() {
+      projectionNotifier.updateDurations(
+        queueIdentity: queue,
+        timeline: timeline,
+      );
+      projectionNotifier.updatePosition(
+        queueIdentity: queue,
+        currentIndex: currentIndex,
+        currentLocalMs: engine.position.inMilliseconds,
+        offsetMs:
+            projectionOffset.offsetMs ?? alignVirtualOffset ?? lockOffsetMs.value,
+        repeat: bgRepeat,
+        fgMs: fg.posMs,
+        currentScope: applyScope == BgApplyScope.currentOnly,
+        mappings: mappingSegments,
+      );
+      return null;
+    }, [
+      queue,
+      timeline,
+      currentIndex,
+      bgRepeat,
+      applyScope,
+      alignVirtualOffset,
+      mappingSegments,
+      fg.posMs,
+      engine.position.inMilliseconds,
+    ]);
+    // One-shot stall latch (ADR 0028): a tick never corrects, it may only
+    // DETECT that one runtime stopped advancing. After the single resync the
+    // latch stays set until the pair is healthy again, so a follower that
+    // cannot catch up is not seeked on every tick.
+    final stallResyncLatch = useRef(false);
     // Step tracking: a discrete step bumps [bgStepSeq]; the latch stays set
     // until the resulting bg jump is actually handled, so an intermediate
     // guard run (file still opening) cannot lose the "this was a step" fact.
@@ -1065,32 +1166,53 @@ class BackgroundRuntimeScope extends HookWidget {
         bgEnabled: enabled,
         target: controlTarget,
       );
-      final mirrorAction = resolveBgMirrorAction(
-        enabled: enabled,
-        positionSync: true,
-        // A scrub drag owns the foreground sample: its live seek ticks are not
-        // user position jumps and must never pull the 副音 timeline. The
-        // baseline refs above stay fresh, so the release edge re-runs this
-        // effect and the 高同步 drift correction aligns the pair exactly once.
-        standDown: isScrubbing,
-        bgIsMaster: bgIsMaster,
-        fgJump: fgJump,
-        bgJump: bgJump,
-        fgSystemSeekLanding: fgLanding,
-        bgSystemSeekLanding: bgLanding,
-        pendingStep: pendingStepRef.value,
-        mirrorStep: shouldMirrorStep(
-          stepMode: stepMode,
-          link: seekLink,
-          level: lockLevel,
+      // Event-level sync (ADR 0028): between events the offset is STABLE, so a
+      // settled sample never re-derives it and never seeks. The only tick-level
+      // action is a one-shot stall recovery: if one runtime stopped advancing
+      // (drift past the coarse threshold), pull the follower ONCE in the
+      // master's direction; the latch re-arms from a healthy sample. On a
+      // looping file the drift folds the cycle first (ADR 0029): a whole loop
+      // behind is the same moment, not a stall.
+      final stall = nextStallResync(
+        latch: stallResyncLatch.value,
+        settled: !fgJump && !bgJump && !fgLanding && !bgLanding,
+        scrubbing: isScrubbing,
+        driftMs: cycleDriftMs(
+          targetMs: fgMs - effectiveOffset,
+          positionMs: bgVirtual,
+          cycleMs:
+              bgRepeat == Repeat.one ? timeline.durationsMs[currentIndex] : 0,
         ),
+        pendingStep: pendingStepRef.value,
         lockOffsetReady: offsetReady,
-        // 高同步 continuous lockstep: the mapped fg position for the current
-        // bg sample is `bgVirtual + offset`, so the gap to drive is exactly how
-        // far the follower is from it. Sign-agnostic; the master decides who
-        // moves.
-        driftMs: (fgMs - bgVirtual - effectiveOffset).abs(),
       );
+      stallResyncLatch.value = stall.latch;
+      final mirrorAction = stall.resync
+          ? (bgIsMaster
+              ? BgMirrorAction.bgDrivesFg
+              : BgMirrorAction.fgDrivesBg)
+          : resolveBgMirrorAction(
+              enabled: enabled,
+              positionSync: true,
+              // A scrub drag owns the foreground sample: its live seek ticks
+              // are not user position jumps and must never pull the 副音
+              // timeline. The baseline refs above stay fresh, so the release
+              // edge re-runs this effect and the pair aligns once through the
+              // release's own seek event.
+              standDown: isScrubbing,
+              bgIsMaster: bgIsMaster,
+              fgJump: fgJump,
+              bgJump: bgJump,
+              fgSystemSeekLanding: fgLanding,
+              bgSystemSeekLanding: bgLanding,
+              pendingStep: pendingStepRef.value,
+              mirrorStep: shouldMirrorStep(
+                stepMode: stepMode,
+                link: seekLink,
+                level: lockLevel,
+              ),
+              lockOffsetReady: offsetReady,
+            );
       // The step latch is spent the moment its bg landing is observed, however
       // this sample resolves it.
       if (bgJump) pendingStepRef.value = false;
@@ -1227,24 +1349,18 @@ class BackgroundRuntimeScope extends HookWidget {
         return null;
       }
 
-      // The 副音 list's own repeat setting owns whether a foreground seek may
-      // leave the file list: `all` loops it in BOTH directions, every other mode
-      // stops at its ends. Backwards additionally stands down under 仅当前,
-      // where the mapped position is bounded by the foreground file's window.
-      final bool loopList = bgRepeat == Repeat.all;
-      final target = resolveLockTarget(
+      // The 副音 list's own repeat setting owns the landing (ADR 0029): `all`
+      // loops the queue in both directions, `one` loops the OPEN file (the
+      // queue never moves), every other mode stops at the list's ends.
+      // Backwards wrap additionally stands down under 仅当前, where the mapped
+      // position is bounded by the foreground file's window.
+      final target = resolveCycleTarget(
         fgMs: fgMs,
         offsetMs: effectiveOffset,
         timeline: timeline,
-        // The 副音 queue is a virtual continuous track: a target past its end
-        // loops back to an earlier file at the corresponding position ("如果
-        // bg seek 不到 → 循环回更前面的媒体衔接后对应位置").
-        wrap: loopList,
-        // A target BEFORE the head counts back the same way: the foreground
-        // jumped back (退格回 0), and the elapsed 副音 durations decide which
-        // earlier entry it lands in ("按几个 bg duration 落到哪个之前的
-        // position").
-        wrapBackward: loopList && applyScope != BgApplyScope.currentOnly,
+        currentIndex: currentIndex,
+        repeat: bgRepeat,
+        wrapBackward: applyScope != BgApplyScope.currentOnly,
       );
       // A cross-file roll is located against the WHOLE timeline: with an entry
       // whose duration is still unknown the total is understated and the modulo
@@ -1351,6 +1467,9 @@ class BackgroundRuntimeScope extends HookWidget {
           alignVirtualOffset != null || lockOffsetReady.value;
       if (applyScope != BgApplyScope.currentOnly ||
           !highSync ||
+          // A single looping file has no A/B window: the whole file is
+          // reachable and the queue axis is the file itself (ADR 0029).
+          bgRepeat == Repeat.one ||
           editing ||
           mappedOwnsBg ||
           fgDur <= 0 ||
@@ -1513,9 +1632,12 @@ class BackgroundRuntimeScope extends HookWidget {
       prevUserAlignSeq.value = bgUserAlignSeq;
       final bool freshOpen = openKey != prevAlignOpenKey.value;
       prevAlignOpenKey.value = openKey;
+      // Read the restart request BEFORE clearing it: the manual/automatic
+      // decision below has to know whether THIS run is an explicit restart.
+      final bool forcedRestart = forceReapply.value;
       // Re-align on: an explicit restart, any user switch, or the first open of
       // a run. A natural completion open leaves the mirror to chain it.
-      final bool shouldApply = forceReapply.value ||
+      final bool shouldApply = forcedRestart ||
           userSwitch ||
           (freshOpen && !firstAlignDoneForRun.value);
       if (!shouldApply) return null;
@@ -1538,7 +1660,14 @@ class BackgroundRuntimeScope extends HookWidget {
       // 「更新对齐」 never reaches this chain (it publishes its own offset and
       // seeks itself via `setAlignMode(rerun: false)`), so it stays authoritative
       // for the session.
-      final auto = resolveAutoAlignAnchor(
+      final auto = resolveOpenAlignAnchor(
+        // A manual queue move is a fresh start of the NEW track at the video
+        // moment the user is on. It stays manual even when a restart request
+        // is latched: the latch can come from the AUTOMATIC foreground
+        // re-pair, and that must never demote the user's next track choice to
+        // the automatic duration rule (POOL-9). An explicit restart without a
+        // switch still re-anchors through `forcedRestart` above.
+        manual: userSwitch,
         bgDurMs: bgDur,
         fgDurMs: fgDur,
         fgPosMs: fgPos,
@@ -1787,6 +1916,10 @@ class BackgroundRuntimeScope extends HookWidget {
       }
       final int fgMs = fgWindow.positionMs;
       final int offset = alignVirtualOffset ?? lockOffsetMs.value;
+      // Repeat.one loops the OPEN file itself: the engine's completion path
+      // replays it (see BackgroundPlaybackScope), so a continuation would
+      // double that replay - and could even walk the queue.
+      if (bgRepeat == Repeat.one) return null;
       // The 副音 list's repeat setting owns whether the mapping may leave the
       // list: `all` loops it, every other mode stops at its end.
       final bool loopList = bgRepeat == Repeat.all;
@@ -1915,12 +2048,14 @@ class BackgroundRuntimeScope extends HookWidget {
       return null;
     }, [vmAlignResetSeq]);
 
-    return Stack(
-      // passthrough keeps [child]'s constraints byte-for-byte what it received
-      // before, so hosting an observer can never resize the player.
-      fit: StackFit.passthrough,
-      children: [
-        child,
+    return BgProjectionScope(
+      projection: projectionNotifier.projection,
+      child: Stack(
+        // passthrough keeps [child]'s constraints byte-for-byte what it received
+        // before, so hosting an observer can never resize the player.
+        fit: StackFit.passthrough,
+        children: [
+          child,
         const Positioned(
           left: 0,
           top: 0,
@@ -1938,6 +2073,7 @@ class BackgroundRuntimeScope extends HookWidget {
           child: BgDurationProbeObserver(),
         ),
       ],
+      ),
     );
   }
 }

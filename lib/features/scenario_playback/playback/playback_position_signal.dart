@@ -18,9 +18,13 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 /// A dedicated holder (not a `static` field on the provider) keeps it resettable
 /// for test isolation.
 class PlaybackPositionSignal {
-  PlaybackPositionSignal._();
+  PlaybackPositionSignal();
 
-  static final PlaybackPositionSignal instance = PlaybackPositionSignal._();
+  /// The foreground signal every player chrome reads.
+  ///
+  /// A second instance is legitimate (the 副音 provider publishes its own
+  /// stream's position); only the foreground one backs the visible bar title.
+  static final PlaybackPositionSignal instance = PlaybackPositionSignal();
 
   /// Null while no position is established (nothing plays, or a brand-new
   /// playback context is still being located).

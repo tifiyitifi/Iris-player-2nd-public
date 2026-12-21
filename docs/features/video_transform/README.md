@@ -1,11 +1,12 @@
 # Picture adjustment (video transform)
 
-Status: **shipped** (v2.1.2).
+Status: **shipped** (v2.1.2; scope + Alt+V in v2.1.4).
 
 Picture adjustment lets the viewer mirror, rotate and re-grade the picture that
-is on screen right now, from the player's **More -> 画面调整** entry. It is a
-viewing adjustment, not a preference: it applies to the current video only and
-returns to neutral when the media changes or the app restarts.
+is on screen right now, from the player's **More -> 画面调整** entry or the
+desktop `Alt+V` shortcut. It is a viewing adjustment, not a preference: the
+scope chooses whether it applies to this video only or to every video in the
+run, and an app restart always returns to neutral.
 
 This document says what the reader sees. `spec.md` says what must be true,
 `design.md` says how it is built, `rules.md` names the cases that hold it.
@@ -17,14 +18,16 @@ In scope:
 - horizontal and vertical mirror;
 - clockwise quarter-turn rotation (0 / 90 / 180 / 270);
 - brightness, contrast and saturation;
+- the once/always scope and the `Alt+V` desktop shortcut;
 - reset (all, or per group);
 - the saved-frame (screenshot) carrying the same orientation;
 - both backends: media_kit and fvp.
 
 Out of scope:
 
-- persistence across videos or launches (the gravity row is a deliberate
-  exception and is owned by `docs/features/gravity_orientation/`);
+- persistence across launches (the scope carries within one run only; the
+  gravity row is a deliberate exception and is owned by
+  `docs/features/gravity_orientation/`);
 - arbitrary angle rotation, crop, zoom, shear;
 - per-file profiles or presets;
 - applying the adjustment to the independent Sub Audio engine, the desktop
@@ -35,10 +38,10 @@ Out of scope:
 
 | Fact | Value |
 | --- | --- |
-| Shipped in | v2.1.2 |
+| Shipped in | v2.1.2; v2.1.4 adds the once/always scope and Alt+V |
 | Platforms | Android, Windows (Linux builds pass CI) |
 | Backends | media_kit (mpv) and fvp |
-| State lifetime | session only; reset on media change and restart |
+| State lifetime | runtime only; the scope decides whether a media change keeps it; restart starts neutral |
 | Settings namespace | none for the picture; the panel's one gravity row reads `app.followGravityOrientation` |
 | Persisted state | none for the picture; the gravity switch is an app setting (`0009`) |
 | Drift schema | unchanged |

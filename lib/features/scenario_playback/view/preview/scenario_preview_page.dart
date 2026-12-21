@@ -3,6 +3,7 @@ import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/paginated_browser/paginated_browser_page.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
 import 'package:iris/features/scenario_playback/view/sources/paged_scenario_preview_data_source.dart';
@@ -28,24 +29,32 @@ class ScenarioPreviewPage extends HookWidget {
   /// dock would otherwise hijack the embedded storagedb manager's routing.
   final bool queueOverride;
 
+  /// Which playback instance this preview addresses.
+  final ScenarioSurfaceTarget target;
+
   const ScenarioPreviewPage({
     super.key,
     required this.direction,
     this.onExit,
     this.embeddedInStoragesDb = false,
     this.queueOverride = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scenarioId = useScenarioBrowserStore().previewScenarioId ?? '';
+    final scenarioId =
+        useScenarioBrowserStore().previewScenarioIdFor(target) ?? '';
 
     final dataSource = useMemoized(
       () => PagedScenarioPreviewDataSource(
         scenarioId: scenarioId,
         onExitPreview: () => _exitPreview(context),
+        // The page must address the SAME instance the rest of this browser
+        // does: a 副音 preview must never play (or override) the foreground.
+        target: target,
       ),
-      [scenarioId, embeddedInStoragesDb],
+      [scenarioId, embeddedInStoragesDb, target],
     );
     useEffect(() => () => dataSource.dispose(), [dataSource]);
 
@@ -63,7 +72,9 @@ class ScenarioPreviewPage extends HookWidget {
     return PaginatedBrowserPage(
       dataSource: dataSource,
       onHomePage: () => goToScenarioTab(context, direction,
-          embedded: embeddedInStoragesDb, queueOverride: queueOverride),
+          embedded: embeddedInStoragesDb,
+          queueOverride: queueOverride,
+          target: target),
       onClose: () => _close(context),
       showHomePage: true,
       showBackButton: true,
@@ -72,14 +83,15 @@ class ScenarioPreviewPage extends HookWidget {
   }
 
   /// Exits preview back to the interface it was opened from (restores the
-  /// recorded [ScenarioBrowserStore.previewReturnMode]), else the storagedb tabs.
-  /// Queue-owned preview uses queueOverrideMode, storagedb uses persisted mode.
+  /// recorded [ScenarioBrowserStore.previewReturnModeFor]), else the storagedb
+  /// tabs. Queue-owned preview uses queueOverrideMode, storagedb uses persisted
+  /// mode.
   void _exitPreview(BuildContext context) {
     final b = useScenarioBrowserStore();
-    final returnMode = b.previewReturnMode;
+    final returnMode = b.previewReturnModeFor(target);
     if (returnMode != null) {
       if (queueOverride) {
-        b.setQueueOverrideMode(returnMode);
+        b.setQueueOverrideMode(returnMode, target);
       } else {
         b.setMode(returnMode);
       }
@@ -87,11 +99,13 @@ class ScenarioPreviewPage extends HookWidget {
     }
     if (queueOverride) {
       // Preview from queue Manage (returnMode null): back to Sources root.
-      b.setQueueOverrideMode(ScenarioBrowserMode.sources);
+      b.setQueueOverrideMode(ScenarioBrowserMode.sources, target);
       return;
     }
     goToScenarioTab(context, direction,
-        embedded: embeddedInStoragesDb, queueOverride: queueOverride);
+        embedded: embeddedInStoragesDb,
+        queueOverride: queueOverride,
+        target: target);
   }
 
   void _close(BuildContext context) {
@@ -106,6 +120,8 @@ class ScenarioPreviewPage extends HookWidget {
       return;
     }
     goToScenarioTab(context, direction,
-        embedded: embeddedInStoragesDb, queueOverride: queueOverride);
+        embedded: embeddedInStoragesDb,
+        queueOverride: queueOverride,
+        target: target);
   }
 }

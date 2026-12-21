@@ -11,6 +11,8 @@
 /// engine/store.
 library;
 
+import 'package:iris/models/store/app_state.dart' show Repeat;
+
 /// Concatenated durations of the 副音 queue (`prefixMs[i]` = virtual start of
 /// index `i`; length == n + 1).
 ///
@@ -315,4 +317,69 @@ int? bgSeekFloorLocalMs({
   final virtualFloor = -offsetMs;
   final local = virtualFloor - timeline.offsetOf(currentIndex);
   return local.clamp(0, fileDurMs);
+}
+
+/// Maps a foreground moment onto the 副音 list honouring its OWN cycle.
+///
+/// The list's repeat mode is the landing authority (ADR 0029):
+/// - `all` walks the WHOLE queue, wrapping in both directions;
+/// - `one` loops the CURRENT file: the queue never moves, so the landing is
+///   the current file's duration modulo the mapped position; a saved
+///   alignment offset is a phase inside that cycle;
+/// - `none` clamps at the list's ends, one-way.
+///
+/// The runtime mirror and [BgProjection] share this function, so the drawn
+/// position and the executed seek can never disagree about the cycle.
+BgLockTarget resolveCycleTarget({
+  required int fgMs,
+  required int offsetMs,
+  required BgQueueTimeline timeline,
+  required int currentIndex,
+  required Repeat repeat,
+  bool wrapBackward = false,
+}) {
+  if (repeat == Repeat.one &&
+      currentIndex >= 0 &&
+      currentIndex < timeline.length &&
+      timeline.durationsMs[currentIndex] > 0) {
+    final int fileDurMs = timeline.durationsMs[currentIndex];
+    // Dart's `%` on ints is non-negative for a positive divisor: a mapped
+    // position BEFORE the file head counts back from its end, which is what a
+    // looping file does.
+    // `offsetMs` is the queue-VIRTUAL offset (`fg - bgVirtual`), so the open
+    // file's own start has to come off before the modulo: its local axis
+    // begins at its prefix, not at the queue head.
+    final int localMs =
+        (fgMs - offsetMs - timeline.offsetOf(currentIndex)) % fileDurMs;
+    return BgLockTarget(
+      currentIndex,
+      localMs,
+      timeline.offsetOf(currentIndex) + localMs,
+      true,
+    );
+  }
+  final bool wrap = repeat == Repeat.all;
+  return resolveLockTarget(
+    fgMs: fgMs,
+    offsetMs: offsetMs,
+    timeline: timeline,
+    wrap: wrap,
+    wrapBackward: wrap && wrapBackward,
+  );
+}
+
+/// Distance between two positions on a looping file's axis, in milliseconds.
+///
+/// A file on `Repeat.one` wraps every [cycleMs], so "one whole cycle apart" is
+/// the SAME moment, not a stall. Without folding the cycle the one-shot stall
+/// detector would resync at every loop boundary. [cycleMs] <= 0 (not looping,
+/// or an unknown duration) keeps the plain distance.
+int cycleDriftMs({
+  required int targetMs,
+  required int positionMs,
+  required int cycleMs,
+}) {
+  if (cycleMs <= 0) return (targetMs - positionMs).abs();
+  final int delta = (targetMs - positionMs) % cycleMs;
+  return delta > cycleMs - delta ? cycleMs - delta : delta;
 }

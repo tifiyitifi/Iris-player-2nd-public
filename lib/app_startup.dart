@@ -15,6 +15,7 @@ import 'package:iris/features/media_library/scan/service/scan_lease.dart';
 import 'package:iris/features/media_library/services/saf_uri_backfill_service.dart';
 import 'package:iris/features/playback_tools/services/screenshot_service.dart';
 import 'package:iris/features/background_playback/background_playback_gate.dart';
+import 'package:iris/features/background_playback/contributions/background_playback_settings_contribution.dart';
 import 'package:iris/features/background_playback/controller/background_playback_bootstrap.dart';
 import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart';
 import 'package:iris/features/background_playback/services/bg_pool_revision.dart';
@@ -23,6 +24,7 @@ import 'package:iris/features/control_group/store/use_control_group_store.dart';
 import 'package:iris/features/meta_settings/engine/def_visibility.dart';
 import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/scenario_playback/actions/drag_drop_gate.dart';
+import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
 import 'package:iris/features/scenario_playback/playback/vm_group_position_sync.dart';
 import 'package:iris/features/scenario_playback/services/workspace_gc.dart';
@@ -227,6 +229,22 @@ Future<void> completeStartupInitialization() async {
     'background_playback.',
     () => BackgroundPlaybackGate.enabled,
   );
+  // pip / split sub-options: each row only exists under its own layout, so the
+  // page never offers a setting the current layout ignores.
+  for (final key in const [
+    'background_playback.pipAnchor',
+    'background_playback.pipSizePercent',
+    'background_playback.splitAxis',
+    'background_playback.splitPrimaryPercent',
+  ]) {
+    DefVisibility.registerKey(
+      key,
+      () =>
+          BackgroundPlaybackGate.enabled &&
+          useBackgroundPlaybackStore().state.bgVideoLayout ==
+              BackgroundPlaybackSettingsContribution.layoutOwnerOf(key),
+    );
+  }
   // Virtual-video matching only makes sense under the "This video" scope:
   // the "All videos" scope covers it (nothing to match), so the row stays
   // hidden there — mirroring the quick scope card, which only renders the
@@ -287,6 +305,12 @@ Future<void> completeStartupInitialization() async {
   // Custom desktop entries: icon storage + persisted entries + capability.
   await AppIdentityPaths.ensureInitialized();
   await useAppIdentityStore().load();
+  // Startup is an explicit source-sync event: apply the paired 副音
+  // workspace's source modes once now that the entry context is known, never
+  // as a side effect of a queue resolve (ADR 0042).
+  if (BackgroundPlaybackGate.enabled) {
+    await syncBackgroundWorkspaceSources();
+  }
   if (isDesktop) {
     // Reclaim internal workspaces whose owning window can never come back
     // (entry deleted, slot directory wiped, ephemeral residue). Fire-and-forget:

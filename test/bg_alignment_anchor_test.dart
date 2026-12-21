@@ -228,4 +228,45 @@ void main() {
       );
     });
   });
+
+  group('resolveOpenAlignAnchor', () {
+    test('a manual switch always starts the new track at its head', () {
+      // The video is near its end and the 副音 is longer: the automatic rule
+      // would pick a tail fit, but a manual switch means "play THIS track from
+      // the beginning, now".
+      final a = resolveOpenAlignAnchor(
+        manual: true,
+        bgDurMs: 1800000,
+        fgDurMs: 3600000,
+        fgPosMs: 3500000,
+      );
+      expect(a.mode, BgAlignMode.bgHeadAtFg);
+      expect(a.fgAnchorMs, 3500000);
+      expect(a.bgAnchorMs, 0);
+    });
+
+    test('the first activation keeps the automatic duration rule', () {
+      // Remaining fg time (100s) fits inside the 副音 (30min) → tail anchor,
+      // exactly what resolveAutoAlignAnchor decides.
+      final a = resolveOpenAlignAnchor(
+        manual: false,
+        bgDurMs: 1800000,
+        fgDurMs: 3600000,
+        fgPosMs: 3500000,
+      );
+      expect(a.mode, BgAlignMode.tailAtFg);
+      expect(a.fgAnchorMs, 3600000);
+      expect(a.bgAnchorMs, 1800000);
+    });
+
+    test('a negative manual position floors at zero', () {
+      final a = resolveOpenAlignAnchor(
+        manual: true,
+        bgDurMs: 600000,
+        fgDurMs: 600000,
+        fgPosMs: -5,
+      );
+      expect(a.fgAnchorMs, 0);
+    });
+  });
 }

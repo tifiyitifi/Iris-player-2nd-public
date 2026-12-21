@@ -23,6 +23,8 @@ import 'package:iris/features/scenario_playback/model/domain/scenario_state.dart
 import 'package:iris/features/scenario_playback/model/domain/scenario_workspace_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/model/enum/background_sync_mode.dart';
 import 'package:iris/features/scenario_playback/model/enum/queue_reveal.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_list_sort_by.dart';
@@ -32,10 +34,13 @@ import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.d
 import 'package:iris/features/scenario_playback/model/db/dao/scenario_queue_index_dao.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/resolver/scenario_resolver.dart';
+import 'package:iris/features/scenario_playback/resolver/scenario_source_provider.dart';
 import 'package:iris/features/scenario_playback/store/playback_scenario_store_state.dart';
 import 'package:iris/features/scenario_playback/logging/scenario_log_keys.dart';
 import 'package:iris/features/tag_play/model/db/dao/video_tag_members_dao.dart';
 import 'package:iris/features/tag_play/model/db/repositories/tag_play_repository.dart';
+import 'package:iris/features/meta_settings/engine/browse_scope_snapshot.dart'
+    show currentBrowseScopeMediaTypes;
 import 'package:iris/features/virtual_media/service/vm_membership_pin.dart';
 import 'package:iris/features/virtual_media/service/vm_overlay_service.dart';
 import 'package:uuid/uuid.dart';
@@ -79,6 +84,31 @@ class PlaybackScenarioStore
 
   ScenarioRepository get _repo => DbModule.scenarioRepo;
 
+  /// ADR 0042: installed by the background bootstrap. A foreground source-row
+  /// edit is an explicit sync event, never a resolve side effect.
+  Future<void> Function(String scenarioId)? _sourceRowsChangedHook;
+
+  /// Test seam / bootstrap wiring for [_sourceRowsChangedHook].
+  void attachSourceRowsChangedHook(
+    Future<void> Function(String scenarioId)? hook,
+  ) {
+    _sourceRowsChangedHook = hook;
+  }
+
+  Future<void> _notifySourceRowsChanged(String scenarioId) async {
+    final hook = _sourceRowsChangedHook;
+    if (hook == null) return;
+    try {
+      await hook(scenarioId);
+    } catch (e) {
+      areaKeyLog.w('source rows changed sync failed ($scenarioId): $e');
+    }
+  }
+
+  /// Test seam: how many `resolvePageFor` reads one operation performed.
+  @visibleForTesting
+  int debugResolvePageForCalls = 0;
+
   late final ScenarioResolver _resolver = ScenarioResolver(
     repo: _repo,
     nodeRepo: DbModule.mediaNodeRepo,
@@ -97,6 +127,21 @@ class PlaybackScenarioStore
       repo: DbModule.tagPlayRepo,
       membersDao: DbModule.videoTagMembersDao,
     ),
+    // A `tagMembers` scenario source: the resolver expands it per storage and
+    // this provider resolves each (tag, storage) window.
+    tagMembersProvider: TagMembersSourceProvider(
+      memberNodeIds: activeTagMemberNodeIds,
+      nodesByIds: DbModule.mediaNodeRepo.nodesByIds,
+      membershipRevisionOf: DbModule.tagPlayRepo.membershipRevisionOf,
+      scopedMediaTypes: currentBrowseScopeMediaTypes,
+      // A rescan changes the member nodes without a membership write. The
+      // epoch is the touched storage's revision: a scoped rescan only bumps
+      // that one (TAGS-19).
+      cacheEpoch: _mediaScopeRevision,
+    ),
+    tagMembershipRevision: DbModule.tagPlayRepo.membershipRevisionOf,
+    tagMemberStorages: (tagId) async =>
+        (await DbModule.tagPlayRepo.memberStorageIds(tagId)).toSet(),
     // 副音 workspaces never merge: their list is a plain real-single-file list
     // (see `background_playback_no_virtual_merge_test`). The foreground
     // scenarios keep merging — the gate is per-scenario because one resolver
@@ -463,11 +508,18 @@ class PlaybackScenarioStore
   Future<EffectivePlaybackItem?> resolveItemAtIndex(int ordinal) async {
     final id = state.activeScenarioId;
     if (id == null) return null;
+    return resolveItemAtIndexFor(id, ordinal);
+  }
+
+  /// Id-explicit [resolveItemAtIndex]: the 副音 provider resolves ITS
+  /// workspace's rows while a foreground scenario stays active.
+  Future<EffectivePlaybackItem?> resolveItemAtIndexFor(
+      String scenarioId, int ordinal) async {
     // Keep the persisted index current with the definition (rebuilds on a
     // version bump), so a locate/hint never reads a stale generation.
-    final buildId = await ensureQueueIndex(id);
+    final buildId = await ensureQueueIndex(scenarioId);
     if (buildId <= 0) return null;
-    return _resolver.resolveItemAtIndex(id, ordinal);
+    return _resolver.resolveItemAtIndex(scenarioId, ordinal);
   }
 
   /// Index-backed total (`totalItems` = base file count) for the active
@@ -481,7 +533,12 @@ class PlaybackScenarioStore
   Future<int?> indexedTotalCount() async {
     final id = state.activeScenarioId;
     if (id == null) return null;
-    final buildId = await ensureQueueIndex(id);
+    return indexedTotalCountFor(id);
+  }
+
+  /// Id-explicit [indexedTotalCount] for a scenario that need not be active.
+  Future<int?> indexedTotalCountFor(String scenarioId) async {
+    final buildId = await ensureQueueIndex(scenarioId);
     if (buildId <= 0) return null;
     return _resolver.indexedTotalCount(buildId);
   }
@@ -1074,29 +1131,34 @@ class PlaybackScenarioStore
   Future<void> toggleShuffle() async {
     final id = _activeIdOrNull('toggleShuffle');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await toggleShuffleFor(id);
+  }
+
+  /// Id-explicit [toggleShuffle] for [scenarioId].
+  Future<void> toggleShuffleFor(String scenarioId) async {
+    final scenario = await _repo.getScenario(scenarioId);
     // Gone workspace: no-op (see [shuffleRefresh] for why the old
     // `Scenario(id: id, name: '')` fallback was an INSERT, not a patch).
     if (scenario == null) return;
-    final s = await _repo.getState(id);
+    final s = await _repo.getState(scenarioId);
 
     if (scenario.order == PlaybackOrder.shuffled) {
       await _repo
           .updateScenario(scenario.copyWith(order: PlaybackOrder.sequential));
       await _repo.updateState(
-        (s ?? ScenarioState(scenarioId: id)).copyWith(shuffleSeed: null),
+        (s ?? ScenarioState(scenarioId: scenarioId)).copyWith(shuffleSeed: null),
       );
       await refreshScenarios();
       return;
     }
 
-    final total = await _resolveTotal(id);
+    final total = await _resolveTotal(scenarioId);
     final seed = Random().nextInt(1 << 30);
     await _repo.updateScenario(
       scenario.copyWith(order: PlaybackOrder.shuffled, sortDirection: SortDirection.asc),
     );
     await _repo.updateState(
-      (s ?? ScenarioState(scenarioId: id)).copyWith(
+      (s ?? ScenarioState(scenarioId: scenarioId)).copyWith(
         shuffleSeed: seed,
         shuffleVersion: (s?.shuffleVersion ?? 0) + 1,
         shuffleItemCount: total,
@@ -1110,7 +1172,12 @@ class PlaybackScenarioStore
   Future<void> toggleShuffleDirection() async {
     final id = _activeIdOrNull('toggleShuffleDirection');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await toggleShuffleDirectionFor(id);
+  }
+
+  /// Id-explicit [toggleShuffleDirection] for [scenarioId].
+  Future<void> toggleShuffleDirectionFor(String scenarioId) async {
+    final scenario = await _repo.getScenario(scenarioId);
     if (scenario?.order != PlaybackOrder.shuffled) return;
     await _repo.updateScenario(
       scenario!.copyWith(
@@ -1127,19 +1194,24 @@ class PlaybackScenarioStore
   Future<void> shuffleRefresh() async {
     final id = _activeIdOrNull('shuffleRefresh');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await shuffleRefreshFor(id);
+  }
+
+  /// Id-explicit [shuffleRefresh] for [scenarioId].
+  Future<void> shuffleRefreshFor(String scenarioId) async {
+    final scenario = await _repo.getScenario(scenarioId);
     // A setter whose workspace row is gone writes NOTHING. Falling back to
     // `Scenario(id: id, name: '')` used to INSERT a nameless `userSaved` row
     // through `updateScenario`'s upsert, so a stale id produced a phantom
     // scenario in the saved list instead of a no-op.
     if (scenario == null) return;
-    final s = await _repo.getState(id);
-    final total = await _resolveTotal(id);
+    final s = await _repo.getState(scenarioId);
+    final total = await _resolveTotal(scenarioId);
     await _repo.updateScenario(
       scenario.copyWith(order: PlaybackOrder.shuffled),
     );
     await _repo.updateState(
-      (s ?? ScenarioState(scenarioId: id)).copyWith(
+      (s ?? ScenarioState(scenarioId: scenarioId)).copyWith(
         shuffleSeed: Random().nextInt(1 << 30),
         shuffleVersion: (s?.shuffleVersion ?? 0) + 1,
         shuffleItemCount: total,
@@ -1168,13 +1240,67 @@ class PlaybackScenarioStore
     await refreshScenarios();
   }
 
+  /// Id-explicit order writer for [scenarioId] (副音's shuffle lands on its
+  /// own scenario; the store's active-scenario helpers never see it).
+  Future<void> setOrderFor(
+    String scenarioId,
+    PlaybackOrder order, {
+    int? shuffleSeed,
+  }) async {
+    final scenario = await _repo.getScenario(scenarioId);
+    if (scenario == null) return;
+    await _repo.updateScenario(scenario.copyWith(order: order));
+    if (shuffleSeed != null) {
+      final s = await _repo.getState(scenarioId);
+      await _repo.updateState(
+        (s ?? ScenarioState(scenarioId: scenarioId)).copyWith(
+          shuffleSeed: shuffleSeed,
+          shuffleVersion: (s?.shuffleVersion ?? 0) + 1,
+        ),
+      );
+    }
+    await refreshScenarios();
+  }
+
+  /// 副音 source-maintenance mode (ADR 0033). Written on the background
+  /// workspace row; NULL on non-background rows.
+  Future<void> setBackgroundSourceMode(
+    String scenarioId,
+    BackgroundSourceMode mode,
+  ) async {
+    final scenario = await _repo.getScenario(scenarioId);
+    if (scenario == null) return;
+    await _repo.updateScenario(scenario.copyWith(backgroundSourceMode: mode));
+    await refreshScenarios();
+  }
+
+  /// 副音 sync cadence (ADR 0033).
+  Future<void> setBackgroundSyncMode(
+    String scenarioId,
+    BackgroundSyncMode mode,
+  ) async {
+    final scenario = await _repo.getScenario(scenarioId);
+    if (scenario == null) return;
+    await _repo.updateScenario(scenario.copyWith(backgroundSyncMode: mode));
+    await refreshScenarios();
+  }
+
   Future<void> setSort(
     ScenarioSortField field,
     SortDirection direction,
   ) async {
     final id = _activeIdOrNull('setSort');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await setSortFor(id, field, direction);
+  }
+
+  /// Id-explicit [setSort] for [scenarioId].
+  Future<void> setSortFor(
+    String scenarioId,
+    ScenarioSortField field,
+    SortDirection direction,
+  ) async {
+    final scenario = await _repo.getScenario(scenarioId);
     if (scenario == null) return;
     // Choosing a concrete field is an explicit exit from shuffle AND from the
     // custom head/tail mode; the placements stay persisted but stop applying.
@@ -1187,9 +1313,10 @@ class PlaybackScenarioStore
       ),
     );
     if (leavingMode) {
-      final s = await _repo.getState(id);
+      final s = await _repo.getState(scenarioId);
       await _repo.updateState(
-        (s ?? ScenarioState(scenarioId: id)).copyWith(shuffleSeed: null),
+        (s ?? ScenarioState(scenarioId: scenarioId))
+            .copyWith(shuffleSeed: null),
       );
     }
     await refreshScenarios();
@@ -1206,9 +1333,14 @@ class PlaybackScenarioStore
   Future<void> setCustomOrder() async {
     final id = _activeIdOrNull('setCustomOrder');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await setCustomOrderFor(id);
+  }
+
+  /// Id-explicit [setCustomOrder] for [scenarioId].
+  Future<void> setCustomOrderFor(String scenarioId) async {
+    final scenario = await _repo.getScenario(scenarioId);
     if (scenario == null || scenario.order == PlaybackOrder.custom) return;
-    final s = await _repo.getState(id);
+    final s = await _repo.getState(scenarioId);
     await _repo.updateScenario(
       scenario.copyWith(
         order: PlaybackOrder.custom,
@@ -1218,7 +1350,7 @@ class PlaybackScenarioStore
       ),
     );
     await _repo.updateState(
-      (s ?? ScenarioState(scenarioId: id)).copyWith(shuffleSeed: null),
+      (s ?? ScenarioState(scenarioId: scenarioId)).copyWith(shuffleSeed: null),
     );
     await refreshScenarios();
     await bumpPlaybackVersion();
@@ -1229,7 +1361,12 @@ class PlaybackScenarioStore
   Future<void> setKeepQueueOrder(bool value) async {
     final id = _activeIdOrNull('setKeepQueueOrder');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await setKeepQueueOrderFor(id, value);
+  }
+
+  /// Id-explicit [setKeepQueueOrder] for [scenarioId].
+  Future<void> setKeepQueueOrderFor(String scenarioId, bool value) async {
+    final scenario = await _repo.getScenario(scenarioId);
     if (scenario == null) return;
     await _repo.updateScenario(scenario.copyWith(keepQueueOrder: value));
     await refreshScenarios();
@@ -1299,7 +1436,12 @@ class PlaybackScenarioStore
   Future<void> toggleDuplicatePolicy() async {
     final id = _activeIdOrNull('toggleDuplicatePolicy');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await toggleDuplicatePolicyFor(id);
+  }
+
+  /// Id-explicit [toggleDuplicatePolicy] for [scenarioId].
+  Future<void> toggleDuplicatePolicyFor(String scenarioId) async {
+    final scenario = await _repo.getScenario(scenarioId);
     // Gone workspace: no-op (see [shuffleRefresh]).
     if (scenario == null) return;
     final next = scenario.duplicatePolicy == DuplicatePolicy.deduplicate
@@ -1317,7 +1459,12 @@ class PlaybackScenarioStore
   Future<void> setSourceInternalFirst(bool value) async {
     final id = _activeIdOrNull('setSourceInternalFirst');
     if (id == null) return;
-    final scenario = await _repo.getScenario(id);
+    await setSourceInternalFirstFor(id, value);
+  }
+
+  /// Id-explicit [setSourceInternalFirst] for [scenarioId].
+  Future<void> setSourceInternalFirstFor(String scenarioId, bool value) async {
+    final scenario = await _repo.getScenario(scenarioId);
     // Gone workspace: no-op (see [shuffleRefresh]).
     if (scenario == null) return;
     await _repo.updateScenario(scenario.copyWith(sourceInternalFirst: value));
@@ -1351,6 +1498,11 @@ class PlaybackScenarioStore
   /// Index-preferred page read for [scenarioId], which need not be the active
   /// scenario (the queue page may show another one).
   ///
+  /// [order] / [shuffleSeed] are a VIEW override, not a definition edit: the
+  /// stored rows are the base order and the shuffle is applied lazily by the
+  /// indexed read, so passing them keeps the O(pageSize) path (a caller such as
+  /// 副音 pages its own shuffled view without materializing the stream).
+  ///
   /// Trigger point (a): ensures the persisted derived index is current before
   /// serving the page, then seeks it in O(pageSize) instead of walking the
   /// library. Falls back to the legacy walk when indexing is unavailable.
@@ -1358,6 +1510,8 @@ class PlaybackScenarioStore
     String scenarioId, {
     required int page,
     required int pageSize,
+    PlaybackOrder? order,
+    int? shuffleSeed,
   }) async {
     final buildId = await ensureQueueIndex(scenarioId);
     if (buildId > 0) {
@@ -1365,6 +1519,8 @@ class PlaybackScenarioStore
         scenarioId: scenarioId,
         page: page,
         pageSize: pageSize,
+        order: order,
+        shuffleSeed: shuffleSeed,
         // Both are cache keys ONLY (see `ScenarioResolver._cacheKey`); the
         // indexed read itself re-reads `media_nodes`. They still matter here
         // because the indexed read falls back to the legacy walk whenever the
@@ -1380,6 +1536,8 @@ class PlaybackScenarioStore
       scenarioId: scenarioId,
       page: page,
       pageSize: pageSize,
+      order: order,
+      shuffleSeed: shuffleSeed,
       // The persisted-config stream cache keys on playbackVersion, which lives
       // only in this store's memory (definition edits / overrides / append).
       playbackVersion: state.playbackVersion,
@@ -1401,16 +1559,22 @@ class PlaybackScenarioStore
     int? shuffleSeed,
     DuplicatePolicy? duplicatePolicy,
   }) {
-    // With no overrides the persisted definition IS what the index stores, so
-    // serve the page from it. A caller-supplied knob is a temporary,
-    // non-persisted view (preview sort / order) the index cannot represent.
+    debugResolvePageForCalls++;
+    // ORDER / SEED are applied lazily by the indexed read too (the stored rows
+    // are the BASE order), so they keep the O(pageSize) path. A sort or dedup
+    // override is a temporary view the index cannot represent: only that case
+    // pays the legacy walk.
     if (sortField == null &&
         sortDirection == null &&
         sourceInternalFirst == null &&
-        order == null &&
-        shuffleSeed == null &&
         duplicatePolicy == null) {
-      return resolvePageIndexed(scenarioId, page: page, pageSize: pageSize);
+      return resolvePageIndexed(
+        scenarioId,
+        page: page,
+        pageSize: pageSize,
+        order: order,
+        shuffleSeed: shuffleSeed,
+      );
     }
     return _resolver.resolvePage(
       scenarioId: scenarioId,
@@ -1461,6 +1625,7 @@ class PlaybackScenarioStore
       recursive: recursive,
       kind: kind,
     );
+    await _notifySourceRowsChanged(id);
   }
 
   /// [addSource] targeting an explicit [scenarioId] instead of the active one.
@@ -1474,17 +1639,54 @@ class PlaybackScenarioStore
     required String path,
     bool recursive = false,
     ScenarioSourceKind kind = ScenarioSourceKind.folder,
-  }) {
-    return _repo.addSource(
+  }) async {
+    await _repo.addSource(
       scenarioId: scenarioId,
       storageId: storageId,
       path: path,
       recursive: recursive,
       kind: kind,
     );
+    await _notifySourceRowsChanged(scenarioId);
   }
 
-  Future<void> removeSource(int sourceId) => _repo.removeSource(sourceId);
+  Future<void> removeSource(int sourceId) async {
+    final scenarioId = await _repo.removeSource(sourceId);
+    if (scenarioId != null) await _notifySourceRowsChanged(scenarioId);
+  }
+
+  /// Adds a tag's active members as a scenario source (whole tag).
+  ///
+  /// The persisted row carries only the tag identity: the membership stays in
+  /// `tag_play`, so later tag edits are reflected the next time the queue is
+  /// resolved.
+  Future<void> addTagSource({
+    required int tagId,
+    String? tagUuid,
+  }) async {
+    final id = _activeIdOrNull('addTagSource');
+    if (id == null) return;
+    await addTagSourceFor(id, tagId: tagId, tagUuid: tagUuid);
+  }
+
+  Future<void> addTagSourceFor(
+    String scenarioId, {
+    required int tagId,
+    String? tagUuid,
+  }) async {
+    await _repo.addSource(
+      scenarioId: scenarioId,
+      storageId: '',
+      path: '',
+      recursive: true,
+      kind: ScenarioSourceKind.tagMembers,
+      tagId: tagId,
+      tagUuid: tagUuid,
+    );
+    await _notifySourceRowsChanged(scenarioId);
+    await bumpPlaybackVersion();
+    await notifyQueueRefetch();
+  }
 
   /// Batch form of [addSource] for the drag-drop append/override paths: one
   /// transaction for the whole list instead of one per folder.
@@ -1505,6 +1707,7 @@ class PlaybackScenarioStore
       placement: placement,
       updatePlacement: updatePlacement,
     );
+    if (specs.isNotEmpty) await _notifySourceRowsChanged(id);
   }
 
   Future<void> addExplicitInclude({
@@ -1574,7 +1777,16 @@ class PlaybackScenarioStore
   Future<void> addExcludeRule(ScenarioExcludeRule rule) async {
     final id = _activeIdOrNull('addExcludeRule');
     if (id == null) return;
-    await _repo.addExcludeRule(scenarioId: id, rule: rule);
+    await addExcludeRuleFor(id, rule);
+  }
+
+  /// Id-explicit [addExcludeRule] for [scenarioId]: the rule is written to
+  /// [scenarioId]'s workspace, not the foreground's active one.
+  Future<void> addExcludeRuleFor(
+    String scenarioId,
+    ScenarioExcludeRule rule,
+  ) async {
+    await _repo.addExcludeRule(scenarioId: scenarioId, rule: rule);
   }
 
   Future<void> removeExcludeRule(int ruleId) => _repo.removeExcludeRule(ruleId);
@@ -1583,7 +1795,30 @@ class PlaybackScenarioStore
 
   Future<Scenario?> getScenario(String id) => _repo.getScenario(id);
 
-  Future<List<ScenarioSource>> getSources(String id) => _repo.getSources(id);
+  Future<List<ScenarioSource>> getSources(String id) async {
+    final sources = await _repo.getSources(id);
+    if (!sources.any((s) => s.sourceKind == ScenarioSourceKind.tagMembers)) {
+      return sources;
+    }
+    // The persisted tag row carries only identity; hydrate the display name
+    // once for every surface that lists sources.
+    final tags = await DbModule.tagPlayRepo.tags();
+    final byId = {for (final t in tags) t.id: t};
+    final byUuid = {
+      for (final t in tags)
+        if (t.uuid != null) t.uuid!: t,
+    };
+    return [
+      for (final s in sources)
+        if (s.sourceKind == ScenarioSourceKind.tagMembers)
+          s.copyWith(
+            tagName: (s.tagUuid == null ? null : byUuid[s.tagUuid])?.name ??
+                (s.tagId == null ? null : byId[s.tagId])?.name,
+          )
+        else
+          s,
+    ];
+  }
 
   Future<List<ScenarioExplicitItem>> getExplicitItems(String id) =>
       _repo.getExplicitItems(id);
@@ -1829,7 +2064,10 @@ class PlaybackScenarioStore
     await refreshScenarios();
   }
 
-  Future<void> clearSources(String id) => _repo.clearSources(id);
+  Future<void> clearSources(String id) async {
+    await _repo.clearSources(id);
+    await _notifySourceRowsChanged(id);
+  }
 
   Future<void> clearExplicitItems(String id) => _repo.clearExplicitItems(id);
 
@@ -1860,6 +2098,7 @@ class PlaybackScenarioStore
     // session bound to the pre-override workspace.
     bumpWorkspaceOverrideRevision();
     await refreshScenarios();
+    await _notifySourceRowsChanged(workspace.id);
   }
 
   /// Append [source]'s Definition into the workspace, then refresh the mirror.

@@ -20,6 +20,12 @@ class MediaLibBrowserStore extends Store<MediaLibBrowserState> {
         lastActiveTab: 2,
       ));
 
+  /// Opens the pinned tag lib browser (two-level: tags → member files).
+  void openTagLibContent() => set(state.copyWith(
+        openMode: BrowserOpenMode.tagLibContent,
+        lastActiveTab: 2,
+      ));
+
   /// Opens the scenario manager as a full-page sub-interface of [StoragesDb]
   /// (same mechanism as [openLibContent]), landing on the Playback Scenario tab
   /// when closed.

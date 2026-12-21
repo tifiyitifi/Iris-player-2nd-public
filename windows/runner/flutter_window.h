@@ -23,6 +23,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Releases the controller with the member already null, so a re-entrant
+  // window message from the child window's teardown cannot reach the engine.
+  void ReleaseController();
+
   // The project to run.
   flutter::DartProject project_;
 

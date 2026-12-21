@@ -4,6 +4,9 @@
 library;
 
 import 'package:iris/features/app_identity/store/use_app_identity_store.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/model/enum/background_sync_mode.dart';
+import 'package:iris/features/background_playback/services/background_scenario_sources.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
@@ -102,11 +105,16 @@ Scenario? currentBackgroundWorkspace(PlaybackScenarioStore store) {
 /// independent entry's own background workspace and persisting its id back onto
 /// the entry (mirrors [ensurePlaybackWorkspace]). Preferences stay global; only
 /// the queue/definition is per context, so this is the 副音 source to resolve.
+///
+/// Read-only with respect to the workspace's SOURCE ROWS: syncing them is an
+/// explicit event ([syncBackgroundWorkspaceSources]), never a side effect of a
+/// resolve/read path (ADR 0042).
 Future<Scenario> ensureBackgroundPlaybackWorkspace() async {
   final store = usePlaybackScenarioStore();
   final identity = useAppIdentityStore();
   final entryId = identity.state.activeEntryId;
   final entry = entryId == null ? null : identity.entryById(entryId);
+  final Scenario bg;
   if (entry != null && !entry.sharedWithDefault) {
     // The entry's canonical 副音 row owns the shared DEFINITION; this window
     // plays its own claimed row (primary: the canonical one).
@@ -116,13 +124,58 @@ Future<Scenario> ensureBackgroundPlaybackWorkspace() async {
       await identity.upsertEntry(
           entry.copyWith(backgroundWorkspaceScenarioId: canonical.id));
     }
-    return store.ensureWindowEntryWorkspace(
+    bg = await store.ensureWindowEntryWorkspace(
       entryId: entry.id,
       sharedId: canonical.id,
       background: true,
     );
+  } else {
+    bg = await store.ensureBackgroundWorkspace();
   }
-  return store.ensureBackgroundWorkspace();
+  return bg;
+}
+
+/// Applies the current 副音 workspace's source modes on an EXPLICIT event:
+/// startup, workspace/entry activation, a source/sync-mode action, the
+/// 「同步刷新」 button, or a foreground source-row edit (ADR 0042).
+///
+/// The reserved 「副音备选」 tag and/or the source-level foreground mirror are
+/// written according to [BackgroundSourceMode]. In [BackgroundSyncMode.manual]
+/// the sync only runs when [forceSync] is set; a [BackgroundSourceMode.custom]
+/// workspace is never touched. The mirror writes only when it changed, and one
+/// queue refetch is signalled then.
+Future<bool> syncBackgroundWorkspaceSources({bool forceSync = false}) async {
+  final store = usePlaybackScenarioStore();
+  // Startup calls this before any playback surface resolves; wait for the
+  // scenario list so the paired foreground workspace is known.
+  await store.ensureReady();
+  final bg = await ensureBackgroundPlaybackWorkspace();
+  final fg = currentPlaybackWorkspace(store);
+  final sourceMode = bg.effectiveBackgroundSourceMode;
+  final syncMode = bg.effectiveBackgroundSyncMode;
+  final shouldSync = sourceMode != BackgroundSourceMode.custom &&
+      (syncMode == BackgroundSyncMode.automatic || forceSync);
+  if (!shouldSync) return false;
+  final changed = await syncBackgroundScenarioSources(
+    backgroundScenarioId: bg.id,
+    foregroundScenarioId: fg?.id,
+    mode: sourceMode,
+  );
+  if (changed) await store.notifyQueueRefetch();
+  return changed;
+}
+
+/// A foreground source-row edit reached the store: re-apply the mirror only
+/// when the edited scenario is the foreground workspace paired with the
+/// current 副音 workspace (editing 副音's own rows or a saved scenario is not a
+/// mirror trigger).
+Future<void> syncBackgroundSourcesAfterForegroundEdit(
+  String scenarioId,
+) async {
+  final store = usePlaybackScenarioStore();
+  final fg = currentPlaybackWorkspace(store);
+  if (fg == null || fg.id != scenarioId) return;
+  await syncBackgroundWorkspaceSources();
 }
 
 /// Starts playback of [tapped] inside the (already configured) [scenario]

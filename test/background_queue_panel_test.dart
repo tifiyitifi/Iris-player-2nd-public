@@ -8,12 +8,14 @@ import 'package:iris/features/background_playback/services/background_duration_p
 import 'package:iris/features/background_playback/services/bg_pool_revision.dart';
 import 'package:iris/features/background_playback/services/background_tag_pool.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
-import 'package:iris/features/background_playback/view/browser/paged_background_media_data_source.dart';
+import 'package:iris/features/background_playback/view/browser/background_queue_binding.dart';
 import 'package:iris/features/media_library/model/media_lib/media_node.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
+import 'package:iris/features/scenario_playback/view/queue/paged_scenario_media_data_source.dart';
 import 'package:iris/features/tag_play/model/enum/tag_system_kind.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/models/db/db_module.dart';
@@ -81,6 +83,10 @@ void main() {
     await useStorageStore().initialized;
     useAppIdentityStore();
     await seedBg();
+    // Explicit sync event: the queue resolve itself never writes sources
+    // (ADR 0042).
+    await ensureBackgroundPlaybackWorkspace();
+    await syncBackgroundWorkspaceSources();
   });
 
   tearDownAll(() async {
@@ -127,9 +133,16 @@ void main() {
     });
   });
 
-  group('PagedBackgroundMediaDataSource', () {    test('pages the background scenario (real single files)', () async {
+  group('the shared queue over the 副音 binding', () {
+    PagedScenarioMediaDataSource queueDs(String id) => PagedScenarioMediaDataSource(
+          scenarioId: id,
+          target: ScenarioSurfaceTarget.background,
+          binding: BackgroundQueueBinding(scenarioId: id),
+        );
+
+    test('pages the background scenario (real single files)', () async {
       final id = (await ensureBackgroundPlaybackWorkspace()).id;
-      final ds = PagedBackgroundMediaDataSource(scenarioId: id);
+      final ds = queueDs(id);
       addTearDown(ds.dispose);
 
       await ds.fetchPage(0, ds.pageSize);
@@ -147,7 +160,7 @@ void main() {
       final id = (await ensureBackgroundPlaybackWorkspace()).id;
       final bg = useBackgroundPlaybackStore();
       await bg.initialized;
-      final ds = PagedBackgroundMediaDataSource(scenarioId: id);
+      final ds = queueDs(id);
       addTearDown(ds.dispose);
       await ds.fetchPage(0, ds.pageSize);
 
@@ -207,7 +220,7 @@ void main() {
         currentIndex: 1,
       ));
 
-      final ds = PagedBackgroundMediaDataSource(scenarioId: id);
+      final ds = queueDs(id);
       addTearDown(ds.dispose);
       await ds.fetchPage(0, ds.pageSize);
 
@@ -215,6 +228,34 @@ void main() {
       expect(ds.isCurrentItem(_FakeContext(), current), isTrue);
       final other = ds.items.firstWhere((e) => e.media.name == 'a.mp4');
       expect(ds.isCurrentItem(_FakeContext(), other), isFalse);
+    });
+
+    test('a mapped segment outranks the natural queue row for the highlight',
+        () async {
+      final id = (await ensureBackgroundPlaybackWorkspace()).id;
+      final bg = useBackgroundPlaybackStore();
+      await bg.initialized;
+      bg.set(bg.state.copyWith(
+        enabled: true,
+        shuffle: false,
+        queue: [_bf('a.mp4'), _bf('b.mp4'), _bf('c.mp4')],
+        currentIndex: 1,
+        // The E-节 mapping is driving 副音 with c while the natural queue
+        // still points at b: the audible file is c.
+        mappedFile: _bf('c.mp4'),
+      ));
+      addTearDown(() => bg.set(bg.state.copyWith(mappedFile: null)));
+
+      final ds = queueDs(id);
+      addTearDown(ds.dispose);
+      await ds.fetchPage(0, ds.pageSize);
+
+      final mapped = ds.items.firstWhere((e) => e.media.name == 'c.mp4');
+      final natural = ds.items.firstWhere((e) => e.media.name == 'b.mp4');
+      expect(ds.isCurrentItem(_FakeContext(), mapped), isTrue,
+          reason: 'the mapped segment is what is audible');
+      expect(ds.isCurrentItem(_FakeContext(), natural), isFalse,
+          reason: 'the queue slot it replaced is not playing');
     });
 
     test('a SAF row highlights by its uri even when occurrenceId.path is empty',
@@ -237,7 +278,7 @@ void main() {
         currentIndex: 0,
       ));
 
-      final ds = PagedBackgroundMediaDataSource(scenarioId: id);
+      final ds = queueDs(id);
       addTearDown(ds.dispose);
       await ds.fetchPage(0, ds.pageSize);
 

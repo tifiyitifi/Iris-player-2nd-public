@@ -8,7 +8,8 @@ import 'package:iris/features/media_library/services/external_subtitle_loader.da
 /// the exact wording observed on-device (media_kit/libmpv) plus the decoys that
 /// must NOT be mistaken for a subtitle failure.
 void main() {
-  const uri = 'http://192.168.1.6:8090/rusia/%5B4K%5D%20(SunDub%2C%20VOX-S)%C2%A9.zh-ru.ass';
+  const uri =
+      'http://192.168.1.6:8090/samples/%5B4K%5D%20(Group%20A%2C%20Group%20B)%C2%A9.zh-ru.ass';
 
   group('ExternalSubtitleOpenAttempts', () {
     test('a newer attempt takes the shared error stream from the previous one',

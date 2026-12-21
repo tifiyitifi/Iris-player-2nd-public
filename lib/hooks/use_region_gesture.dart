@@ -18,6 +18,7 @@ import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/windows/desktop_keyboard/controller/resolve_keyboard_scheme.dart';
 import 'package:iris/models/player.dart';
 import 'package:iris/models/store/app_state.dart';
+import 'package:iris/models/store/gesture/tap_suppression_window.dart';
 import 'package:iris/models/store/gesture_region.dart';
 import 'package:iris/models/store/phone_landscape_slider_type_helper.dart';
 import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_editor_models.dart'
@@ -102,6 +103,10 @@ class GestureRuntimeState {
   Offset startPanOffset = Offset.zero;
   Offset? lastTapDownPos;
 
+  /// A double-tap down that resolved to a guard-enabled region, waiting for
+  /// Flutter to CONFIRM the double tap before the lock is armed.
+  GestureRegion? pendingTapGuard;
+
   Duration startSeekPosition = Duration.zero;
   SpeedGestureSession? speedSession;
   int startSeekStepSeconds = 0;
@@ -118,6 +123,7 @@ class GestureRuntimeState {
     isTransientSelector = false;
     isSpeedWindowActive = false;
     speedSession = null;
+    pendingTapGuard = null;
     resetPan();
   }
 }
@@ -161,6 +167,32 @@ Gesture useRegionGesture({
   /// Gesture runtime state (NOT persisted)
   /// ─────────────────────────────────────────────
   final gestureState = useRef(GestureRuntimeState());
+
+  /// Runtime-only per-region single-tap lock armed by a confirmed double tap.
+  /// Never persisted; dies with this hook (player session).
+  final tapSuppression = useRef(TapSuppressionWindow());
+
+  // A lock armed under one guard configuration must not survive into another:
+  // disabling the guard, moving the region or switching the profile/layout
+  // would otherwise keep swallowing taps for the old rect until its window
+  // expires on its own. The signature covers exactly what arming depends on,
+  // so an ordinary rebuild (equal values, new map instance) keeps the lock.
+  final int tapGuardSignature = Object.hashAll(<Object?>[
+    for (final MapEntry<GestureIntent, GestureLayout> entry
+        in layouts.entries)
+      for (final GestureRegion region in entry.value.regions)
+        Object.hash(
+          entry.key,
+          region.normalizedRect,
+          region.action.type,
+          region.suppressSingleTapAfterDoubleTap,
+          region.suppressSingleTapSeconds,
+        ),
+  ]);
+  useEffect(() {
+    tapSuppression.value.clear();
+    return null;
+  }, <Object?>[tapGuardSignature]);
 
   // Live pan-seek throttle + the newest target: an unthrottled per-update seek
   // floods the backend, and the release must still commit the exact final
@@ -454,13 +486,31 @@ Gesture useRegionGesture({
     final pos = gestureState.value.lastTapDownPos;
     if (pos == null) return;
     final ui = uiStore.state;
+    final normalizedPos = normalized(pos);
+
+    // A single tap reached us, so no double tap was confirmed; any pending
+    // arming is stale.
+    gestureState.value.pendingTapGuard = null;
+
+    // Per-region single-tap lock: a confirmed double tap in a guard-enabled
+    // region swallows later single taps that land in the SAME rect. This runs
+    // before the tap-region hit test so it also blocks `toggleControls` and the
+    // outside fallback; double-tap recognition itself is untouched.
+    if (tapSuppression.value.blocks(
+      normalizedPos: normalizedPos,
+      now: DateTime.now(),
+    )) {
+      gestureState.value.lastTapDownPos = null;
+      return;
+    }
+
     // Explicit `none` dead zone (single-hand): while the control panel is
     // hidden, swallow the tap so rapid double-tap seeking never flashes the
     // panel/dial ring. When the panel is already visible, fall through to the
     // legacy show/hide path unchanged.
     final hit = resolveTapHit(
       layouts[GestureIntent.tap],
-      normalized(pos),
+      normalizedPos,
     );
     if (hit == TapHitKind.none && !ui.isShowControl) {
       gestureState.value.lastTapDownPos = null;
@@ -468,7 +518,7 @@ Gesture useRegionGesture({
     }
     final action = resolveAction(
       intent: GestureIntent.tap,
-      normalizedPos: normalized(pos),
+      normalizedPos: normalizedPos,
       layouts: layouts,
     );
     if (action.type == GestureActionType.none) {
@@ -507,8 +557,20 @@ Gesture useRegionGesture({
   void onDoubleTapDown(TapDownDetails details) {
     // Cancel pending tap
     gestureState.value.lastTapDownPos = null;
+    gestureState.value.pendingTapGuard = null;
 
     if (details.kind == PointerDeviceKind.touch) {
+      final normalizedPos = normalized(details.globalPosition);
+      final guardRegion = resolveRegion(
+        intent: GestureIntent.doubleTap,
+        normalizedPos: normalizedPos,
+        layouts: layouts,
+      );
+      if (guardRegion != null && hasActiveTapGuard(guardRegion)) {
+        // Arm only after Flutter confirms the double tap (onDoubleTap), so a
+        // cancelled second press cannot lock the region for the full window.
+        gestureState.value.pendingTapGuard = guardRegion;
+      }
       dispatch(
         GestureIntent.doubleTap,
         details.globalPosition,
@@ -555,8 +617,30 @@ Gesture useRegionGesture({
     }
   }
 
+  /// Flutter confirmed the double tap. Arm the per-region single-tap lock.
+  void onDoubleTap() {
+    final pending = gestureState.value.pendingTapGuard;
+    gestureState.value.pendingTapGuard = null;
+    if (pending == null) return;
+
+    final int seconds = pending.suppressSingleTapSeconds
+        .clamp(1, kMaxTapGuardSeconds)
+        .toInt();
+    tapSuppression.value.arm(
+      normalizedRect: pending.normalizedRect,
+      now: DateTime.now(),
+      window: Duration(seconds: seconds),
+    );
+  }
+
+  /// The double tap was preempted/cancelled: never arm a lock for it.
+  void onDoubleTapCancel() {
+    gestureState.value.pendingTapGuard = null;
+  }
+
   void onLongPressStart(LongPressStartDetails details) {
     gestureState.value.lastTapDownPos = null;
+    gestureState.value.pendingTapGuard = null;
 
     if (context.read<MediaPlayer>().isPlaying) {
       gestureState.value.isTouch = true; // assert, don’t check
@@ -779,6 +863,8 @@ Gesture useRegionGesture({
     onTapDown: onTapDown,
     onTap: onTap,
     onDoubleTapDown: onDoubleTapDown,
+    onDoubleTap: onDoubleTap,
+    onDoubleTapCancel: onDoubleTapCancel,
     onLongPressStart: onLongPressStart,
     onLongPressMoveUpdate: onLongPressMoveUpdate,
     onLongPressEnd: onLongPressEnd,

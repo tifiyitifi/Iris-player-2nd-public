@@ -23,7 +23,7 @@ Custom lint is off.
 | --- | --- |
 | ENG | `test/bg_engine_*_test.dart`, `test/background_control_target_hit_test.dart` |
 | GATE | `test/bg_gate_test.dart`, `test/bg_pair_gate_test.dart`, `test/background_scope_logic_test.dart` |
-| POOL | `test/background_queue_logic_test.dart`, `test/bg_queue_window_test.dart`, `test/bg_pool_revision_test.dart` |
+| POOL | `test/background_queue_logic_test.dart`, `test/bg_queue_window_test.dart`, `test/bg_pool_revision_test.dart`, `test/background_scenario_sources_test.dart`, `test/bg_source_mode_gate_test.dart`, `test/bg_source_sync_events_test.dart`, `test/bg_shuffle_persistence_test.dart`, `test/bg_step_cost_test.dart`, `test/bg_panel_close_test.dart`, `test/bg_position_writer_test.dart`, `test/background_queue_panel_test.dart` |
 | MAP | `test/active_mapping_resolver_test.dart`, `test/mapping_resolver_math_test.dart` |
 | APB | `test/segment_span_math_test.dart`, `test/segment_snap_test.dart`, `test/mapping_staging_test.dart` |
 | ALIGN | `test/background_alignment_test.dart`, `test/bg_alignment_anchor_test.dart` |
@@ -33,6 +33,7 @@ Custom lint is off.
 | CUT | `test/fake_cut_background_scope_test.dart` |
 | MIG | `test/bg_mapping_segments_migration_test.dart`, `test/v48_bg_source_rules_dropped_test.dart` |
 | PLAT | `test/bg_duration_probe_test.dart`, `test/bg_duration_probe_saf_test.dart` |
+| SURF | `test/scenario_surface_policy_test.dart`, `test/scenario_surface_target_test.dart`, `test/scenario_surface_actions_test.dart`, `test/background_source_mode_ui_test.dart` |
 
 Single test: `flutter test test/<file>_test.dart`.
 

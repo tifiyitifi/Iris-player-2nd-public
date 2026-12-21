@@ -43,21 +43,14 @@ void main() {
         const KeyCombo(LogicalKeyboardKey.arrowRight, ctrl: true, alt: true),
         PotPlayerAction.hugeSeekForward,
       ),
-      // ── Strict (exact-landing) steps: Alt = 1s, Alt+Shift = base step ──
+      // ── Strict (exact-landing) steps: Alt = the configured ←/→ step, no
+      //    Alt+Shift default (see the unbound test below). ──
       (
         const KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true),
-        PotPlayerAction.fineSeekBackward,
-      ),
-      (
-        const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true),
-        PotPlayerAction.fineSeekForward,
-      ),
-      (
-        const KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true, shift: true),
         PotPlayerAction.strictSeekBackward,
       ),
       (
-        const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true, shift: true),
+        const KeyCombo(LogicalKeyboardKey.arrowRight, alt: true),
         PotPlayerAction.strictSeekForward,
       ),
       // ── Base-step adjust (direct OSD, no window) ──
@@ -224,6 +217,11 @@ void main() {
         const KeyCombo(LogicalKeyboardKey.numpadMultiply),
         PotPlayerAction.tagChordSwitchView,
       ),
+      // ── Picture adjustment panel ──
+      (
+        const KeyCombo(LogicalKeyboardKey.keyV, alt: true),
+        PotPlayerAction.videoTransformPanel,
+      ),
     ];
 
     test('every anchor resolves to its documented action', () {
@@ -240,6 +238,21 @@ void main() {
       expect(
         kPotPlayerKeyMap.keys.where((c) => c.key == LogicalKeyboardKey.f11),
         isEmpty,
+      );
+    });
+
+    test('Alt+Shift arrows stay unbound in the default table', () {
+      // The exact step uses the configured ←/→ size on Alt alone; Alt+Shift is
+      // reserved for the user (recordable in the editor, no default action).
+      expect(
+        kPotPlayerKeyMap[const KeyCombo(LogicalKeyboardKey.arrowLeft,
+            alt: true, shift: true)],
+        isNull,
+      );
+      expect(
+        kPotPlayerKeyMap[const KeyCombo(LogicalKeyboardKey.arrowRight,
+            alt: true, shift: true)],
+        isNull,
       );
     });
 
@@ -286,8 +299,6 @@ void main() {
             PotPlayerAction.largeSeekForward,
             PotPlayerAction.hugeSeekBackward,
             PotPlayerAction.hugeSeekForward,
-            PotPlayerAction.fineSeekBackward,
-            PotPlayerAction.fineSeekForward,
             PotPlayerAction.strictSeekBackward,
             PotPlayerAction.strictSeekForward,
             PotPlayerAction.seekStepIncrease,

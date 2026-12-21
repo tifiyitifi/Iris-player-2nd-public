@@ -119,4 +119,71 @@ void main() {
     expect(ListKeyboardScope.ownsKey(_down(LogicalKeyboardKey.arrowDown)),
         isFalse);
   });
+
+  testWidgets(
+      'Space/Enter never activate a focused control inside the player surface',
+      (tester) async {
+    var presses = 0;
+    final buttonNode = FocusNode(debugLabel: 'focused-control');
+    addTearDown(buttonNode.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PlayerFocusShell(
+          child: Center(
+            child: TextButton(
+              focusNode: buttonNode,
+              onPressed: () => presses++,
+              child: const Text('stop'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    buttonNode.requestFocus();
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, same(buttonNode));
+
+    // The real pipeline: the global player handler AND the framework's
+    // ActivateIntent both see this press.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(presses, 0,
+        reason: 'Space belongs to play/pause, not to the focused button');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(presses, 0,
+        reason: 'Enter belongs to fullscreen, not to the focused button');
+  });
+
+  testWidgets(
+      'without the surface, Space still activates the focused control', (tester) async {
+    var presses = 0;
+    final buttonNode = FocusNode(debugLabel: 'focused-control');
+    addTearDown(buttonNode.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: TextButton(
+            focusNode: buttonNode,
+            onPressed: () => presses++,
+            child: const Text('stop'),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    buttonNode.requestFocus();
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(presses, 1,
+        reason: 'baseline: the framework does turn Space into a tap');
+  });
 }

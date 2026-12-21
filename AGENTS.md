@@ -2,7 +2,7 @@
 
 IRIS is a lightweight, cross-platform video/audio player built with Flutter. It targets
 **Android** and **Windows** desktop (CI also emits Linux-compatible builds), and supports
-local files, WebDAV, and FTP. Package `iris`, version `1.6.0+6` (`pubspec.yaml`), MPL-2.0.
+local files, WebDAV, and FTP. Package `iris`, version `2.1.3+2998` (`pubspec.yaml`), MPL-2.0.
 
 > `.ai_knowledge/`, `.opensquilla/`, `.commandcode/` are gitignored, local-only, and stale.
 > Do not read them as rules and do not reference them.
@@ -24,7 +24,7 @@ local files, WebDAV, and FTP. Package `iris`, version `1.6.0+6` (`pubspec.yaml`)
 | Concern | Library | Notes |
 |---|---|---|
 | State | `flutter_zustand` | Zustand stores. NOT Riverpod. |
-| DB | `drift` (SQLite) | Tables / DAOs / repositories / migrations. Schema **v55**. |
+| DB | `drift` (SQLite) | Tables / DAOs / repositories / migrations. Schema **v57**. |
 | Models | `freezed` + `json_serializable` | All domain models and DTOs. |
 | Widgets | `flutter_hooks` | `HookWidget` preferred over `StatefulWidget`. |
 | Playback | `media_kit` + `fvp` | Two swappable backends (`AppState.playerBackend`). |
@@ -57,7 +57,7 @@ Other key paths:
 
 - `lib/models/db/` — global Drift layer: `app_database.dart` (schema), `db_module.dart`
   (DAO→repository wiring), `tables/`, `dao/`, `repositories/`, `adapters/`,
-  `migration/` (`v2`–`v55`).
+  `migration/` (`v2`–`v57`).
 - `lib/store/` — global Zustand stores; `persistent_store.dart` is the `PersistentStore<T>`
   base class (`load`/`save` lifecycle).
 - `lib/pages/` — top-level pages (`home/`, `player/`, `bootstrap_gate.dart`).
@@ -210,6 +210,9 @@ credential URLs out of commits, commit messages and pushes.
 - **Limits:** the deny list is local, so CI cannot run the gate; `--no-verify` skips the
   commit hooks (pre-push is the last line); binary files are only name-checked; `-All`
   downgrades an already-committed path to a warning.
+- **Private LAN addresses:** an address in a test fixture only warns. The address is a
+  generic example and stays; but a fixture that carries one was often copied from a real
+  setup, so the names after it must be replaced with neutral placeholders.
 
 ### Local Files
 

@@ -6,6 +6,7 @@ import 'package:iris/features/scenario_playback/logging/scenario_log_keys.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_sort_spec.dart';
+import 'package:iris/features/scenario_playback/playback/playback_feed.dart';
 import 'package:iris/features/scenario_playback/playback/playback_position_signal.dart';
 import 'package:iris/features/scenario_playback/playback/playback_progress.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider.dart';
@@ -16,8 +17,6 @@ import 'package:iris/features/virtual_media/resolver/vm_stream_merge.dart';
 import 'package:iris/features/virtual_media/service/vm_overlay_service.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/models/storages/storage.dart' show StorageType;
-import 'package:iris/store/use_app_store.dart';
-import 'package:iris/store/use_play_queue_store.dart';
 import 'package:iris/store/use_storage_store.dart';
 import 'package:iris/utils/logger.dart';
 import 'package:iris/features/media_library/services/media_uri.dart';
@@ -44,6 +43,31 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   static const int maxCachedSessions = 8;
 
   final PlaybackScenarioStore _store;
+
+  /// Which scenario this provider books. Null keeps the foreground default:
+  /// the store's currently active workspace.
+  final String? Function()? _scenarioIdOverride;
+
+  /// Where a resolved entry is played. The foreground feeds the shared play
+  /// queue; the 副音 provider injects the background engine's sink.
+  final PlaybackFeed _feed;
+
+  /// Where located positions are published. The foreground uses the
+  /// process-wide [PlaybackPositionSignal.instance] the bar title reads; 副音
+  /// gets its own so it can never overwrite the foreground's numbers.
+  final PlaybackPositionSignal _position;
+
+  /// Whether this provider may open Virtual Merge sessions. 副音 never does:
+  /// its list stays on real single files (VM-2).
+  final bool _vmSessions;
+
+  String? get _scenarioId {
+    final override = _scenarioIdOverride;
+    // An EXPLICIT callback's null is authoritative: the 副音 context has no
+    // workspace right now, and must never borrow the foreground's scenario.
+    if (override != null) return override();
+    return _store.state.activeScenarioId;
+  }
 
   /// Per-scenario locate caches keyed by scenarioId, in access order (the most
   /// recently touched scenario is last; the oldest is evicted past
@@ -116,11 +140,11 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// (0-based index, total count); null while nothing plays. Backs the bar
   /// title's `[cur/total]` prefix in scenario mode.
   ///
-  /// Forwards to the process-wide [PlaybackPositionSignal]: the title must see
-  /// the position no matter WHICH instance established it, and list taps run
-  /// through a short-lived provider by design (see [invalidateActiveSession]).
-  ValueNotifier<({int index, int count})?> get position =>
-      PlaybackPositionSignal.instance.position;
+  /// Forwards to this provider's [PlaybackPositionSignal] (the process-wide
+  /// one for the foreground): the title must see the position no matter WHICH
+  /// instance established it, and list taps run through a short-lived provider
+  /// by design (see [invalidateActiveSession]).
+  ValueNotifier<({int index, int count})?> get position => _position.position;
 
   /// Returns (and touches) the locate cache for [scenarioId], evicting the
   /// oldest scenario past [maxCachedSessions].
@@ -146,11 +170,19 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// [ScenarioPlaybackProvider] to persist + feed the player, so the singleton
   /// registry provider's cache is never touched by them. Calling this on the
   /// singleton keeps it from serving a pre-tap / pre-sort index afterwards.
-  void invalidateActiveSession() =>
-      _invalidateSession(_store.state.activeScenarioId);
+  void invalidateActiveSession() => _invalidateSession(_scenarioId);
 
-  ScenarioPlaybackProvider({PlaybackScenarioStore? store})
-      : _store = store ?? usePlaybackScenarioStore();
+  ScenarioPlaybackProvider({
+    PlaybackScenarioStore? store,
+    String? Function()? scenarioId,
+    PlaybackFeed? feed,
+    PlaybackPositionSignal? position,
+    bool vmSessions = true,
+  })  : _store = store ?? usePlaybackScenarioStore(),
+        _scenarioIdOverride = scenarioId,
+        _feed = feed ?? const QueuePlaybackFeed(),
+        _position = position ?? PlaybackPositionSignal.instance,
+        _vmSessions = vmSessions;
 
   /// The hand-off generation a publish-capable operation runs under.
   ///
@@ -161,7 +193,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// captured at the publish would already be the NEW generation and the stale
   /// write would go through. Threaded into every publish the operation makes, so
   /// one hand-off retires all of them.
-  int _contextToken() => PlaybackPositionSignal.instance.generation;
+  int _contextToken() => _position.generation;
 
   /// Publishes [index] as the scenario's position in the effective stream, or
   /// blanks it when [index] is null. Dropped when [token] is no longer the
@@ -169,7 +201,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// over while it was in flight, so its numbers describe nothing on screen.
   Future<void> _emitPosition(int? index,
       {int? count, required int token}) async {
-    final signal = PlaybackPositionSignal.instance;
+    final signal = _position;
     if (index == null) {
       signal.blank(token);
       return;
@@ -179,15 +211,20 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
 
   @override
   Future<int> totalCount() async {
-    final indexed = await _store.indexedTotalCount();
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return 0;
+    final indexed = await _store.indexedTotalCountFor(scenarioId);
     if (indexed != null) return indexed;
-    final result = await _store.resolvePage(page: 0, pageSize: 1);
+    final result =
+        await _store.resolvePageFor(scenarioId, page: 0, pageSize: 1);
     return result.totalItems;
   }
 
   @override
   Future<PlaybackEntry?> current() async {
-    final item = await _store.getCurrentItem();
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return null;
+    final item = await _store.currentItemFor(scenarioId);
     return item == null ? null : _toEntry(item);
   }
 
@@ -272,8 +309,14 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     required int offset,
     required int count,
   }) async {
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return const [];
     final pageIndex = offset ~/ count;
-    final result = await _store.resolvePage(page: pageIndex, pageSize: count);
+    final result = await _store.resolvePageFor(
+      scenarioId,
+      page: pageIndex,
+      pageSize: count,
+    );
     return result.items.skip(offset - pageIndex * count).map(_toEntry).toList();
   }
 
@@ -294,22 +337,25 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
         'provider.play entry storageId=${entry.storageId} path=${entry.path} occ=${entry.occurrenceIndex} key=${entry.key} autoplay=$autoplay');
     // Playback context is (re)established for BOTH paths — an ordinary feed
     // and a virtual session — before the merge layer decides.
-    await _store.setCurrentItem(
-      occurrence: PlaybackOccurrenceId(
-        storageId: entry.storageId,
-        path: entry.path,
-        occurrenceIndex: entry.occurrenceIndex,
-      ),
-    );
+    final scenarioId = _scenarioId;
+    if (scenarioId != null) {
+      await _store.setCurrentItemFor(
+        scenarioId,
+        occurrence: PlaybackOccurrenceId(
+          storageId: entry.storageId,
+          path: entry.path,
+          occurrenceIndex: entry.occurrenceIndex,
+        ),
+      );
+    }
     // New playback context for this scenario: drop its stale locate cache so
     // establishCurrentPosition re-locates from the explicit target.
-    _invalidateSession(_store.state.activeScenarioId);
+    _invalidateSession(scenarioId);
     // Claim the context BEFORE dropping the position below: the title must not
     // spend one frame without an owner while the new item is being located.
     // Also retires any locate still in flight from the previous context.
-    PlaybackPositionSignal.instance.claimNewContext();
-    await _emitPosition(null,
-        token: PlaybackPositionSignal.instance.generation);
+    _position.claimNewContext();
+    await _emitPosition(null, token: _position.generation);
     // Virtual Merge merge layer (scenario-first): a tapped entry covered by
     // an enabled rule starts a VM session (multiple media as ONE video)
     // instead of the single-file feed. The session queue derives from the
@@ -354,7 +400,10 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     String? targetFileKey,
     int? targetOccurrenceIndex,
   }) async {
-    final scenarioId = _store.state.activeScenarioId;
+    // 副音 keeps its list on real single files (VM-2): the merge layer is
+    // simply not part of this provider's context.
+    if (!_vmSessions) return false;
+    final scenarioId = _scenarioId;
     if (scenarioId == null) return false;
     // Fast path: no enabled rule covers the file → ordinary play.
     if (await VirtualMediaService.instance
@@ -440,7 +489,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// session from these so its durations match the newly active plan (or the
   /// source, when the cut was closed).
   Future<VmStreamGroups> vmGroupsForLiveSegment({bool forceRefresh = false}) async {
-    final scenarioId = _store.state.activeScenarioId;
+    final scenarioId = _scenarioId;
     final seg = VirtualMediaController.instance.currentSegmentOrNull;
     if (scenarioId == null || seg == null) {
       return const VmStreamGroups(byKey: {}, inOrder: []);
@@ -463,11 +512,11 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   Future<bool> adoptCurrentFeedAsVirtual({
     required String expectedMediaKey,
   }) async {
-    final scenarioId = _store.state.activeScenarioId;
+    final scenarioId = _scenarioId;
     if (scenarioId == null) return false;
     // The persisted occurrence, not `getCurrentItem`: resolving the full item
     // would walk the (just invalidated) index. Identity is all we need.
-    final occurrence = (await _store.activeState())?.currentPlaybackOccurrence;
+    final occurrence = (await _store.getState(scenarioId))?.currentPlaybackOccurrence;
     if (occurrence == null) return false;
     final key = canonicalKey(occurrence.storageId, occurrence.path);
     if (key != expectedMediaKey) return false;
@@ -494,8 +543,11 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     final vm = VirtualMediaController.instance;
     final seg = vm.isActive ? vm.currentSegmentOrNull : null;
     if (seg == null) return;
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return;
     try {
-      await _store.setCurrentItem(
+      await _store.setCurrentItemFor(
+        scenarioId,
         occurrence: PlaybackOccurrenceId(
           storageId: seg.storageId,
           path: seg.path.join('/'),
@@ -519,11 +571,15 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     // CLOSE_DEBUG_LOG
     areaKeyLog.d('establishCurrentPosition located=$index');
     if (index == null) return null;
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return null;
     // The locate already proved this persisted occurrence exists in the
     // effective stream; re-resolving the item here was a second unbounded walk.
-    final occurrence = (await _store.activeState())?.currentPlaybackOccurrence;
+    final occurrence =
+        (await _store.getState(scenarioId))?.currentPlaybackOccurrence;
     if (occurrence == null) return null;
-    await _store.setCurrentItem(occurrence: occurrence, virtualPos: index);
+    await _store.setCurrentItemFor(scenarioId,
+        occurrence: occurrence, virtualPos: index);
     return index;
   }
 
@@ -570,13 +626,9 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
       return;
     }
     if (autoplay) {
-      await useAppStore().updateAutoPlay(true);
+      await _feed.autoplay();
     }
-    final store = usePlayQueueStore();
-    await store.update(
-      playQueue: [PlayQueueItem(file: entry.file, index: 0)],
-      index: 0,
-    );
+    await _feed.feed(entry, autoplay: autoplay);
   }
 
   /// Feeds [entry] like [advanceEntry] AND books it as the scenario's current
@@ -589,14 +641,24 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// WITHOUT that bookkeeping — the 副音 cross-file roll, the resume head
   /// fallback — must book itself here, or the scenario's current item and the
   /// bar title keep describing the file it left.
+  /// Books [entry] as the scenario's current item at effective [index] and
+  /// publishes the position, WITHOUT feeding any player.
+  ///
+  /// The 副音 runtime owns its engine's queue; only the scenario position is
+  /// delegated to this provider (ADR 0027), so its moves land here. Keeping it
+  /// separate from [advanceTo] is what prevents a double feed.
+  Future<void> bookCurrent(PlaybackEntry entry, {required int index}) async {
+    final token = _contextToken();
+    await _persistCurrent(entry, virtualPos: index);
+    await _storeLocated(entry, index, token: token);
+  }
+
   Future<void> advanceTo(
     PlaybackEntry entry, {
     required int index,
     bool autoplay = true,
   }) async {
-    final token = _contextToken();
-    await _persistCurrent(entry, virtualPos: index);
-    await _storeLocated(entry, index, token: token);
+    await bookCurrent(entry, index: index);
     await advanceEntry(entry, autoplay: autoplay);
   }
 
@@ -614,12 +676,14 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// deleted file and the queue looked frozen. Skipped keys are walked past.
   Future<bool> revalidateCurrent({Set<String> skipMediaKeys = const {}}) async {
     final token = _contextToken();
-    final current = await _store.getCurrentItem();
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return false;
+    final current = await _store.currentItemFor(scenarioId);
     if (current != null && !skipMediaKeys.contains(current.mediaKey)) {
       return false; // still in the effective set
     }
 
-    final state = await _store.activeState();
+    final state = await _store.getState(scenarioId);
     final hint = state?.currentVirtualPos;
     if (hint != null) {
       if (await _advanceFrom(hint, token, skipMediaKeys)) return true;
@@ -666,7 +730,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// (FIFO-bounded) and emits the reactive position.
   Future<void> _storeLocated(PlaybackEntry entry, int index,
       {int? count, required int token}) async {
-    final scenarioId = _store.state.activeScenarioId;
+    final scenarioId = _scenarioId;
     if (scenarioId != null) {
       final cache = _cacheFor(scenarioId);
       cache.index = index;
@@ -677,7 +741,10 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   }
 
   Future<void> _persistCurrent(PlaybackEntry entry, {int? virtualPos}) async {
-    await _store.setCurrentItem(
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return;
+    await _store.setCurrentItemFor(
+      scenarioId,
       occurrence: PlaybackOccurrenceId(
         storageId: entry.storageId,
         path: entry.path,
@@ -688,10 +755,12 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   }
 
   Future<int?> _locateCurrentIndex(int token) async {
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return null;
     // The locate cache/hint only needs the persisted occurrence ID (storage +
     // path + occurrenceIndex) — resolving the full item here used to force an
     // unbounded occurrence-stream walk before the bounded hint scan could run.
-    final state = await _store.activeState();
+    final state = await _store.getState(scenarioId);
     final occurrence = state?.currentPlaybackOccurrence;
     if (occurrence == null) return null;
     final currentCanonicalKey =
@@ -701,8 +770,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     // effective stream may have changed (sort / shuffle refresh / dedup toggle
     // / source or exclude edits); the bounded scan below then finds the
     // current occurrence in the CURRENT order (list-independence).
-    final scenarioId = _store.state.activeScenarioId;
-    final cache = scenarioId == null ? _LocateCache() : _cacheFor(scenarioId);
+    final cache = _cacheFor(scenarioId);
     final signature = await _currentSignature();
     if (signature != cache.signature) {
       cache.index = null;
@@ -756,7 +824,8 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     // resolvePage(page: 0, pageSize: _maxLocateItems) returns the prefix in
     // display order with every row carrying its own position, so `i` below IS
     // the position the queue pages on — nothing to reconstruct.
-    final scan = await _store.resolvePage(
+    final scan = await _store.resolvePageFor(
+      scenarioId,
       page: 0,
       pageSize: _maxLocateItems,
     );
@@ -785,24 +854,22 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
     if ((await VirtualMediaService.instance.coveringRuleFor(
             occurrence.storageId, occurrence.path)) !=
         null) {
-      if (scenarioId != null) {
-        final groups = await _vmGroupsForKey(scenarioId,
-            occurrence.storageId, occurrence.path);
-        final g = groups.byKey[currentCanonicalKey];
-        if (g != null) {
-          final repKey = g.segments.first.mediaKey;
-          for (var i = 0; i < scan.items.length; i++) {
-            final item = scan.items[i];
-            if (canonicalKey(
-                    item.occurrenceId.storageId, item.occurrenceId.path) ==
-                repKey) {
-              cache.index = i;
-              cache.key = currentCanonicalKey;
-              cache.occurrence = occurrence.occurrenceIndex;
-              await _emitPosition(i, token: token);
-              areaKeyLog.d('locate vm-representative index=$i');
-              return i;
-            }
+      final groups = await _vmGroupsForKey(scenarioId,
+          occurrence.storageId, occurrence.path);
+      final g = groups.byKey[currentCanonicalKey];
+      if (g != null) {
+        final repKey = g.segments.first.mediaKey;
+        for (var i = 0; i < scan.items.length; i++) {
+          final item = scan.items[i];
+          if (canonicalKey(
+                  item.occurrenceId.storageId, item.occurrenceId.path) ==
+              repKey) {
+            cache.index = i;
+            cache.key = currentCanonicalKey;
+            cache.occurrence = occurrence.occurrenceIndex;
+            await _emitPosition(i, token: token);
+            areaKeyLog.d('locate vm-representative index=$i');
+            return i;
           }
         }
       }
@@ -820,7 +887,7 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// jumped to the 12th). Deriving the fingerprint from the spec makes any
   /// future order knob automatically invalidate the cache.
   Future<String> _currentSignature() async {
-    final id = _store.state.activeScenarioId;
+    final id = _scenarioId;
     if (id == null) return '';
     final scenario = await _store.getScenario(id);
     if (scenario == null) return '$id|missing';
@@ -851,12 +918,15 @@ class ScenarioPlaybackProvider implements PlaybackProvider {
   /// and `itemAt` at 10000 on a 500k queue.
   Future<PlaybackEntry?> _itemAt(int index) async {
     if (index < 0) return null;
+    final scenarioId = _scenarioId;
+    if (scenarioId == null) return null;
     // Index-backed seek: O(log n) rank lookup + one row rebuild, instead of an
     // O(index) prefix materialization.
-    final indexed = await _store.resolveItemAtIndex(index);
+    final indexed = await _store.resolveItemAtIndexFor(scenarioId, index);
     if (indexed != null) return _toEntry(indexed);
     if (index >= _maxLocateItems) return null;
-    final result = await _store.resolvePage(page: 0, pageSize: index + 1);
+    final result =
+        await _store.resolvePageFor(scenarioId, page: 0, pageSize: index + 1);
     final items = result.items;
     if (items.length <= index) return null;
     return _toEntry(items[index]);

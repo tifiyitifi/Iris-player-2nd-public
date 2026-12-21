@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
+import 'package:iris/features/video_transform/model/enum/video_transform_scope.dart';
 import 'package:iris/features/video_transform/store/video_transform_store.dart';
 import 'package:iris/models/player.dart';
 import 'package:iris/pages/player/video_view.dart';
@@ -25,6 +26,8 @@ void main() {
 
   setUp(() {
     useVideoTransformStore().resetAll();
+    // resetAll keeps the scope, so a previous case's choice would leak in.
+    useVideoTransformStore().setScope(VideoTransformScope.always);
     // The store is a process-wide singleton; drop the media tracker so each
     // case starts from "no media reported yet".
     useVideoTransformStore().forgetMediaKey();
@@ -103,7 +106,18 @@ void main() {
     expect(mirrorTransform(), findsOneWidget);
   });
 
+  testWidgets('changing the media keeps the adjustment under always',
+      (tester) async {
+    await pumpView(tester, mediaKey: 'a');
+    useVideoTransformStore().setFlipHorizontal(true);
+
+    await pumpView(tester, mediaKey: 'b');
+    await tester.pump();
+    expect(useVideoTransformStore().state.flipHorizontal, isTrue);
+  });
+
   testWidgets('changing the media resets the adjustment', (tester) async {
+    useVideoTransformStore().setScope(VideoTransformScope.once);
     await pumpView(tester, mediaKey: 'a');
     useVideoTransformStore().setFlipHorizontal(true);
     expect(useVideoTransformStore().state.flipHorizontal, isTrue);
@@ -118,6 +132,7 @@ void main() {
 
   testWidgets('a media change while the surface is unmounted still resets',
       (tester) async {
+    useVideoTransformStore().setScope(VideoTransformScope.once);
     useVideoTransformStore().setRotation(VideoRotation.cw90);
     await pumpView(tester, mediaKey: 'a');
     expect(useVideoTransformStore().state.rotation, VideoRotation.cw90);

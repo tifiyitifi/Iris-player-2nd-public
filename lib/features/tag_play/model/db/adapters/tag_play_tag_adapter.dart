@@ -16,6 +16,8 @@ extension TagPlayTagAdapter on TagPlayTag {
           ? null
           : Duration(minutes: row.resumeWindowMinutes!),
       systemKind: row.systemKind,
+      uuid: row.uuid,
+      membershipRevision: row.membershipRevision,
     );
   }
 
@@ -31,6 +33,28 @@ extension TagPlayTagAdapter on TagPlayTag {
       retentionMinutes: Value(retention?.inMinutes),
       resumeWindowMinutes: Value(resumeWindow?.inMinutes),
       systemKind: Value(systemKind),
+      uuid: Value(uuid),
+      membershipRevision: Value(membershipRevision),
+    );
+  }
+
+  /// Companion of a DEFINITION update: every user-editable column, but never
+  /// the monotonic [membershipRevision].
+  ///
+  /// The counter is owned by `bumpMembershipRevision` (every membership write
+  /// bumps it in the same transaction). A full-row write from a dialog that
+  /// captured the tag earlier would otherwise roll it back, and a persisted
+  /// queue generation keyed on the old value would look current again.
+  VideoTagsTableCompanion toUpdateCompanion() {
+    return VideoTagsTableCompanion(
+      name: Value(name),
+      description: Value(description),
+      createdAt:
+          createdAt == null ? const Value.absent() : Value(createdAt!),
+      retentionMinutes: Value(retention?.inMinutes),
+      resumeWindowMinutes: Value(resumeWindow?.inMinutes),
+      systemKind: Value(systemKind),
+      uuid: Value(uuid),
     );
   }
 }

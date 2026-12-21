@@ -1,13 +1,31 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <utility>
 
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  // WHY the destructor releases it too: window_manager's `destroy` (the close
+  // path IRIS uses) posts WM_QUIT before SC_CLOSE, so the message loop exits
+  // first and WM_DESTROY is never dispatched - OnDestroy never runs. The
+  // controller is then destroyed as a plain member here, which kills the
+  // Flutter child window and synchronously re-enters MessageHandler with
+  // WM_PARENTNOTIFY(WM_DESTROY) while the member still points at the
+  // half-destroyed controller (view reset, engine not). Forwarding that
+  // message dereferences a null view: 0xC0000005 in flutter_windows.dll.
+  ReleaseController();
+}
+
+void FlutterWindow::ReleaseController() {
+  // Move first, then let the local go: the member is null for the WHOLE
+  // destruction, so a re-entrant message sees "no controller" instead of one
+  // whose view has already been reset.
+  auto controller = std::move(flutter_controller_);
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -40,9 +58,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
-  if (flutter_controller_) {
-    flutter_controller_ = nullptr;
-  }
+  // Same release as the destructor: destroying the controller also destroys the
+  // Flutter child window, and DestroyWindow synchronously notifies the parent
+  // with WM_PARENTNOTIFY(WM_DESTROY). Releasing the member first keeps that
+  // re-entrant message away from a controller whose view is already gone.
+  ReleaseController();
 
   Win32Window::OnDestroy();
 }
@@ -63,7 +83,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      // A broadcast can arrive after the controller was released above; the
+      // engine pointer is only valid while the controller is alive.
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

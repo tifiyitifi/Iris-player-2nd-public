@@ -8,6 +8,8 @@ import 'package:iris/features/meta_settings/engine/browse_scope_snapshot.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_source.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_sort_field.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
+import 'package:iris/features/scenario_playback/resolver/scenario_order_comparator.dart';
+import 'package:iris/features/tag_play/services/tag_expiry_bucket.dart';
 import 'package:iris/models/db/storage_path_codec.dart';
 import 'package:iris/utils/path_conv.dart';
 
@@ -166,5 +168,132 @@ class FileSourceProvider implements ScenarioSourceProvider {
   static List<String> _segments(String path) {
     if (path.isEmpty) return const [];
     return path.split('/').where((e) => e.isNotEmpty).toList();
+  }
+}
+
+/// Resolves a `tagMembers` source into its active member files.
+///
+/// The resolver expands one persisted tag source into one segment per
+/// contributing storage, so this provider always receives a source whose
+/// `storageId` is a REAL storage (the parent row itself stays empty). That
+/// keeps the existing single-storage provider contract and the shared-order
+/// index path intact.
+class TagMembersSourceProvider implements ScenarioSourceProvider {
+  TagMembersSourceProvider({
+    required this.memberNodeIds,
+    required this.nodesByIds,
+    required this.membershipRevisionOf,
+    required this.scopedMediaTypes,
+    this.cacheEpoch,
+    this.now,
+  });
+
+  /// Node ids of every active member of the tag (all storages).
+  final Future<List<int>> Function(int tagId, DateTime? addedAfter)
+      memberNodeIds;
+
+  /// Node id → domain node lookup.
+  final Future<Map<int, MediaNode>> Function(Iterable<int> ids) nodesByIds;
+
+  /// Monotonic membership counter; a different value invalidates the cache.
+  final Future<int> Function(int tagId) membershipRevisionOf;
+
+  final List<MediaType>? Function() scopedMediaTypes;
+
+  /// Optional epoch of the underlying media content: a rescan bumps it.
+  ///
+  /// Membership is not the only thing that changes a member's identity - a
+  /// rescan can delete or move the nodes a tag still references without any
+  /// membership write, and the browse scope can narrow the visible types. The
+  /// cache therefore also keys on this epoch and on the scoped type set.
+  ///
+  /// The epoch is PER STORAGE: a scoped rescan only advances the revision of
+  /// the storages it touched, so a zero-arg global epoch would never invalidate
+  /// this cache after one (TAGS-19).
+  final Future<int> Function(String storageId)? cacheEpoch;
+
+  /// Wall clock for the retention bucket (injectable in tests).
+  final DateTime Function()? now;
+
+  /// Member cache keyed by tag + storage + membership revision + media epoch +
+  /// scoped types.
+  ///
+  /// BOUNDED: every revision/epoch/scope combination is a distinct key, so an
+  /// unbounded map grew with each rescan for the whole session (each entry is a
+  /// tag's full node list). Insertion order is the LRU order - a hit re-inserts
+  /// its key at the end, and the oldest entries drop past [kTagMemberCacheCap].
+  final Map<String, List<MediaNode>> _cache = {};
+
+  /// How many resolved member lists one provider keeps alive.
+  static const int kTagMemberCacheCap = 8;
+
+  @override
+  ScenarioSourceKind get kind => ScenarioSourceKind.tagMembers;
+
+  @override
+  Future<int> count(ScenarioSource source, MediaNodeRepository nodeRepo) async =>
+      (await _members(source)).length;
+
+  @override
+  Future<List<MediaNode>> fetch(
+    ScenarioSource source,
+    MediaNodeRepository nodeRepo, {
+    required int offset,
+    required int count,
+    required ScenarioSortField sortField,
+    required SortDirection sortDirection,
+    required bool sourceInternalFirst,
+  }) async {
+    if (offset < 0 || count <= 0) return const [];
+    final members = [...await _members(source)];
+    members.sort(ScenarioOrderComparator(
+      field: sortField,
+      direction: sortDirection,
+      grouped: sourceInternalFirst,
+    ).compare);
+    if (offset >= members.length) return const [];
+    final end = offset + count > members.length ? members.length : offset + count;
+    return members.sublist(offset, end);
+  }
+
+  Future<List<MediaNode>> _members(ScenarioSource source) async {
+    final tagId = source.tagId;
+    final storageId = source.storageId;
+    if (tagId == null || storageId.isEmpty) return const [];
+
+    final revision = await membershipRevisionOf(tagId);
+    final epochFn = cacheEpoch;
+    final epoch = epochFn == null ? 0 : await epochFn(storageId);
+    final scoped =
+        scopedMediaTypes() ?? const [MediaType.video, MediaType.audio];
+    // A rescan (epoch) or a browse-scope change invalidates even when the
+    // membership revision did not move; the scoped set is part of the key so
+    // a narrowed scope cannot serve nodes it now hides. The retention bucket
+    // covers members that EXPIRE without any membership write.
+    final bucket = tagExpiryBucketOf((now ?? DateTime.now)());
+    final key = '$tagId|$storageId|$revision|$epoch|$bucket|'
+        '${scoped.map((e) => e.name).join(',')}';
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      // Re-insert: the map's order is the LRU order.
+      _cache[key] = cached;
+      return cached;
+    }
+
+    final ids = await memberNodeIds(tagId, null);
+    final byId = await nodesByIds(ids);
+    final nodes = <MediaNode>[
+      for (final node in byId.values)
+        if (node is MediaFile &&
+            node.isPresent &&
+            node.storageId == storageId &&
+            (scoped.isEmpty || scoped.contains(node.mediaType)))
+          node,
+    ];
+    _cache[key] = nodes;
+    while (_cache.length > kTagMemberCacheCap) {
+      _cache.remove(_cache.keys.first);
+    }
+    return nodes;
   }
 }

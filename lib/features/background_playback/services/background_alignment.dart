@@ -196,12 +196,28 @@ int alignmentVirtualOffsetMs({
 /// [queueKeys] (the aligned file left the window) deliberately resolves to null:
 /// its prefix is unknowable, so the caller must keep the previous pin instead of
 /// re-deriving one from someone else's prefix.
+///
+/// [preferredIndex] is the index the caller ALREADY recorded with the pin (a
+/// user seek stores the exact row it was issued from). `DuplicatePolicy`
+/// allows the same media to appear twice, and two occurrences share one media
+/// key, so `indexOf` would answer the FIRST occurrence and silently move the
+/// pin by the prefix difference between them. The recorded index is therefore
+/// authoritative as long as the key still sits there; only then does the key
+/// lookup run.
 int? resolveAlignAnchorIndex({
   required String? anchorKey,
   required List<String> queueKeys,
   int? fallbackIndex,
+  int? preferredIndex,
 }) {
   if (anchorKey != null) {
+    final int? preferred = preferredIndex;
+    if (preferred != null &&
+        preferred >= 0 &&
+        preferred < queueKeys.length &&
+        queueKeys[preferred] == anchorKey) {
+      return preferred;
+    }
     final int i = queueKeys.indexOf(anchorKey);
     return i >= 0 ? i : null;
   }
@@ -342,6 +358,30 @@ int modalCloseRealignTargetMs({
     return (mode: BgAlignMode.tailAtFg, fgAnchorMs: fg, bgAnchorMs: bg);
   }
   return (mode: BgAlignMode.bgHeadAtFg, fgAnchorMs: pos, bgAnchorMs: 0);
+}
+
+/// The anchor a fresh open applies.
+///
+/// A MANUAL queue move (list click, panel next/prev) always starts the NEW 副音
+/// track at its head against the video moment the user is on: the user asked
+/// for another track, not for a tail fit of the previous one. The first
+/// activation of a run (or an explicit restart) keeps the automatic
+/// duration-based rule of [resolveAutoAlignAnchor].
+({BgAlignMode mode, int fgAnchorMs, int bgAnchorMs}) resolveOpenAlignAnchor({
+  required bool manual,
+  required int bgDurMs,
+  required int fgDurMs,
+  required int fgPosMs,
+}) {
+  if (manual) {
+    final int fg = fgPosMs < 0 ? 0 : fgPosMs;
+    return (mode: BgAlignMode.bgHeadAtFg, fgAnchorMs: fg, bgAnchorMs: 0);
+  }
+  return resolveAutoAlignAnchor(
+    bgDurMs: bgDurMs,
+    fgDurMs: fgDurMs,
+    fgPosMs: fgPosMs,
+  );
 }
 
 /// Maps a session anchor mode back onto its persisted default counterpart.

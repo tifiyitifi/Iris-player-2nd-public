@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/background_playback/services/background_lock_mapping.dart';
+import 'package:iris/models/store/app_state.dart' show Repeat;
 
 /// 进度锁定 (`full`) foreground→副音 mapping: a fixed offset over the
 /// concatenated 副音 queue, with rollover/wrap on overflow.
@@ -190,5 +191,111 @@ void main() {
     const t = BgLockTarget(1, 0, 0, false);
     expect(bgLockTargetRolls(t, 1), isFalse);
     expect(bgLockTargetRolls(t, 0), isTrue);
+  });
+
+  group('resolveCycleTarget (the list owns its cycle)', () {
+    final two = BgQueueTimeline(const [40000, 40000]);
+
+    test('repeat one loops inside the file on a foreground seek', () {
+      final first = resolveCycleTarget(
+        fgMs: 50000,
+        offsetMs: 0,
+        timeline: two,
+        currentIndex: 0,
+        repeat: Repeat.one,
+      );
+      expect(first.fileIndex, 0, reason: 'the queue never moves under one');
+      expect(first.localMs, 10000);
+      expect(first.wrapped, isTrue);
+
+      // Two whole loops later is the same phase.
+      final later = resolveCycleTarget(
+        fgMs: 130000,
+        offsetMs: 0,
+        timeline: two,
+        currentIndex: 0,
+        repeat: Repeat.one,
+      );
+      expect(later.fileIndex, 0);
+      expect(later.localMs, 10000);
+
+      // A mapped position BEFORE the head counts back from the file end.
+      final backward = resolveCycleTarget(
+        fgMs: -5000,
+        offsetMs: 0,
+        timeline: two,
+        currentIndex: 0,
+        repeat: Repeat.one,
+      );
+      expect(backward.localMs, 35000);
+    });
+
+    test('repeat none clamps and never wraps', () {
+      final target = resolveCycleTarget(
+        fgMs: 100000,
+        offsetMs: 0,
+        timeline: two,
+        currentIndex: 1,
+        repeat: Repeat.none,
+      );
+      expect(target.fileIndex, 1);
+      expect(target.localMs, 40000, reason: 'clamped onto the last file end');
+      expect(target.wrapped, isFalse);
+    });
+
+    test('repeat all still wraps the whole queue', () {
+      final target = resolveCycleTarget(
+        fgMs: 90000,
+        offsetMs: 0,
+        timeline: two,
+        currentIndex: 1,
+        repeat: Repeat.all,
+      );
+      expect(target.fileIndex, 0);
+      expect(target.localMs, 10000);
+      expect(target.wrapped, isTrue);
+    });
+
+    test('repeat one phases from the open file head, not the queue head', () {
+      // Different durations so the queue prefix is not a whole number of
+      // cycles: with equal files the buggy and correct phases coincide.
+      final mixed = BgQueueTimeline(const [30000, 40000]);
+      // The open file (index 1) head is aligned to fg 00:00, so the pair
+      // offset is the virtual offset `fg - bgVirtual` = -30000.
+      final target = resolveCycleTarget(
+        fgMs: 10000,
+        offsetMs: -30000,
+        timeline: mixed,
+        currentIndex: 1,
+        repeat: Repeat.one,
+      );
+      expect(target.fileIndex, 1);
+      expect(target.localMs, 10000,
+          reason: 'ten seconds after the aligned head is ten seconds in');
+      expect(target.virtualMs, 40000,
+          reason: 'the virtual landing carries the queue prefix');
+
+      // A mapped position BEFORE the open file head counts back from its end.
+      final backward = resolveCycleTarget(
+        fgMs: -1000,
+        offsetMs: -30000,
+        timeline: mixed,
+        currentIndex: 1,
+        repeat: Repeat.one,
+      );
+      expect(backward.localMs, 39000,
+          reason: 'one second before the head is one second before the end');
+    });
+  });
+
+  test('a looping pair is not mistaken for a stalled one', () {
+    // One whole loop apart is the same moment.
+    expect(cycleDriftMs(targetMs: 41000, positionMs: 1000, cycleMs: 40000), 0);
+    // Just past the loop boundary the distance is the small remainder, not a
+    // whole cycle.
+    expect(cycleDriftMs(targetMs: 42000, positionMs: 1000, cycleMs: 40000), 1000);
+    expect(cycleDriftMs(targetMs: 39000, positionMs: 40000, cycleMs: 40000), 1000);
+    // Not looping (or an unknown duration) keeps the plain distance.
+    expect(cycleDriftMs(targetMs: 41000, positionMs: 1000, cycleMs: 0), 40000);
   });
 }

@@ -4,6 +4,7 @@ import 'package:iris/features/meta_settings/engine/playback_resume.dart';
 import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
 import 'package:iris/features/scenario_playback/model/domain/scenario_sort_spec.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider.dart'
     show PlaybackEntry;
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
@@ -236,6 +237,7 @@ class ScenarioResolvedActions {
     required EffectivePlaybackItem item,
     ScenarioSortSpec? previewSort,
     bool forceConfirmIfNotPlaying = false,
+    ScenarioSurfaceTarget target = ScenarioSurfaceTarget.foreground,
 
     /// When set and [item] is a virtual-merged representative whose group
     /// contains this file, the VM session opens on THAT child segment instead
@@ -255,6 +257,19 @@ class ScenarioResolvedActions {
     // Capture the navigator before any await so no `context.mounted` guard is
     // needed downstream (dialog via navigator.context, pop via navigator.pop).
     final navigator = Navigator.of(context);
+
+    // FOREGROUND ONLY: this path overrides the playing workspace and starts the
+    // foreground player. A 副音 surface must route its rows through
+    // `playBgResolvedItem` instead (ADR 0034); the guard keeps a future caller
+    // from silently replacing what the user is watching.
+    if (target != ScenarioSurfaceTarget.foreground) {
+      assert(
+        false,
+        'playResolvedItem addresses the foreground only: route the '
+        '${target.name} surface through playBgResolvedItem',
+      );
+      return;
+    }
 
     // The direct/override decision must target the CURRENT playback context
     // (an active independent entry's workspace, else SystemPlaying).

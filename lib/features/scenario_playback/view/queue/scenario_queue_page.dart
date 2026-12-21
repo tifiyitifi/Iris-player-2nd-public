@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
+import 'package:iris/features/background_playback/view/browser/background_queue_binding.dart';
 import 'package:iris/features/meta_settings/meta_settings_module.dart';
 import 'package:iris/features/paginated_browser/models/browser_toolbar_layout.dart';
 import 'package:iris/features/paginated_browser/models/generic_browser_models.dart';
@@ -10,8 +11,10 @@ import 'package:iris/features/paginated_browser/paginated_browser_page.dart';
 import 'package:iris/features/scenario_playback/logging/scenario_log_keys.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_layout.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_queue_profile.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
+import 'package:iris/features/scenario_playback/view/coordinator/use_scenario_surface_id.dart';
 import 'package:iris/features/scenario_playback/view/queue/paged_scenario_media_data_source.dart';
 import 'package:iris/features/window/playlist_dock/resolve_playlist_theme.dart';
 import 'package:iris/store/use_app_store.dart';
@@ -55,6 +58,9 @@ class ScenarioQueuePage extends HookWidget {
   /// its own dock theme; see [isFloatingQueuePopup].
   final bool dockedPanel;
 
+  /// Which playback instance this queue addresses.
+  final ScenarioSurfaceTarget target;
+
   const ScenarioQueuePage({
     super.key,
     required this.direction,
@@ -62,12 +68,13 @@ class ScenarioQueuePage extends HookWidget {
     this.embeddedInStoragesDb = false,
     this.modeQueueOverride = false,
     this.dockedPanel = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   });
 
   @override
   Widget build(BuildContext context) {
     final store = usePlaybackScenarioStore();
-    final scenarioId = store.select(context, (s) => s.activeScenarioId);
+    final scenarioId = useScenarioSurfaceId(target);
     final mirror = store.select(context, (s) => s.currentOccurrenceKey);
     // CLOSE_DEBUG_LOG
     areaKeyLog.d(
@@ -79,8 +86,12 @@ class ScenarioQueuePage extends HookWidget {
         onBackExit: modeQueueOverride ? () => _close(context) : null,
         queueOverride: modeQueueOverride,
         dockedPanel: dockedPanel,
+        target: target,
+        binding: target == ScenarioSurfaceTarget.background
+            ? BackgroundQueueBinding(scenarioId: scenarioId ?? '')
+            : null,
       ),
-      [scenarioId, modeQueueOverride, dockedPanel],
+      [scenarioId, modeQueueOverride, dockedPanel, target],
     );
     useEffect(() => () => dataSource.dispose(), [dataSource]);
 
@@ -143,7 +154,8 @@ class ScenarioQueuePage extends HookWidget {
           dataSource: dataSource,
           onHomePage: () => goToScenarioTab(context, direction,
               embedded: embeddedInStoragesDb,
-              queueOverride: modeQueueOverride),
+              queueOverride: modeQueueOverride,
+              target: target),
           onClose: () => _close(context),
           showHomePage: false,
           showBackButton: false,
@@ -165,7 +177,9 @@ class ScenarioQueuePage extends HookWidget {
     return PaginatedBrowserPage(
       dataSource: dataSource,
       onHomePage: () => goToScenarioTab(context, direction,
-          embedded: embeddedInStoragesDb, queueOverride: modeQueueOverride),
+          embedded: embeddedInStoragesDb,
+          queueOverride: modeQueueOverride,
+          target: target),
       onClose: () => _close(context),
       showHomePage: false,
       showBackButton: false,

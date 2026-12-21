@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/models/file.dart';
+import 'package:iris/utils/path_conv.dart';
 
 FileItem _f(String key) => FileItem(name: key, uri: 'file:///$key', path: [key]);
 
@@ -138,6 +139,76 @@ void main() {
           excludedKey: backgroundMediaKey(a),
         ),
         1,
+      );
+    });
+  });
+
+  group('resolvedDurationsForQueue', () {
+    // `useFuture` preserves the previous data across a future change: the
+    // durations may only be used for the queue they were resolved for.
+    test('keeps the data for the same queue (a duration backfill)', () {
+      final q = [a, b];
+      expect(
+        resolvedDurationsForQueue(
+            resolved: const [1000, 2000], resolvedFor: q, queue: q),
+        const [1000, 2000],
+      );
+    });
+
+    test('stands down for a rebuilt queue', () {
+      final old = [a, b];
+      final rebuilt = [b, a];
+      expect(
+        resolvedDurationsForQueue(
+            resolved: const [1000, 2000], resolvedFor: old, queue: rebuilt),
+        isEmpty,
+        reason: 'the old durations must not map the new order',
+      );
+    });
+
+    test('no data yet is empty, not an error', () {
+      expect(
+        resolvedDurationsForQueue(resolved: null, resolvedFor: null, queue: [a]),
+        isEmpty,
+      );
+    });
+  });
+
+  group('backgroundResolvedMediaKey', () {
+    test('a SAF row keys exactly like the queue entry it resolves to', () {
+      const uri = 'content://com.example/doc/1';
+      final queued = FileItem(
+        storageId: 's1',
+        name: 'picked',
+        uri: uri,
+        path: const <String>[],
+      );
+
+      expect(
+        backgroundResolvedMediaKey(
+            storageId: 's1', path: const <String>[], uri: uri),
+        backgroundMediaKey(queued),
+      );
+      expect(
+        canonicalKey('s1', ''),
+        isNot(backgroundMediaKey(queued)),
+        reason: 'an empty occurrence path collapsed the row to the storage '
+            'while the queue keyed it by its document uri',
+      );
+    });
+
+    test('an ordinary row keeps the path key', () {
+      final queued = FileItem(
+        storageId: 's1',
+        name: 'a',
+        uri: 'file:///a',
+        path: const <String>['a'],
+      );
+
+      expect(
+        backgroundResolvedMediaKey(
+            storageId: 's1', path: const <String>['a'], uri: 'file:///a'),
+        backgroundMediaKey(queued),
       );
     });
   });

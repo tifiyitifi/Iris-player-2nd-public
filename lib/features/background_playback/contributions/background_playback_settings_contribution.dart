@@ -1,3 +1,4 @@
+import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
 import 'package:iris/features/meta_settings/model/enum/settings_section.dart';
 import 'package:iris/features/meta_settings/model/enum/setting_value_type.dart';
 import 'package:iris/features/meta_settings/model/enum/setting_widget_kind.dart';
@@ -14,6 +15,19 @@ import 'package:iris/features/meta_settings/model/setting_def.dart';
 abstract final class BackgroundPlaybackSettingsContribution {
   static const String groupHeaderKey = 'group_background_playback';
 
+  /// The layout that owns a pip / split sub-option row; null for rows that are
+  /// not layout-specific. `DefVisibility` reads this so a row never shows
+  /// under a layout that ignores it.
+  static BgVideoLayout? layoutOwnerOf(String key) => switch (key) {
+        'background_playback.pipAnchor' ||
+        'background_playback.pipSizePercent' =>
+          BgVideoLayout.pip,
+        'background_playback.splitAxis' ||
+        'background_playback.splitPrimaryPercent' =>
+          BgVideoLayout.split,
+        _ => null,
+      };
+
   static List<SettingDef> get defs =>       const [
         // 开机状态: arm the 副音 run (on, stopped) at launch. Independent of
         // the group-leading keepWarmPlayer row below (that one only holds an
@@ -22,13 +36,13 @@ abstract final class BackgroundPlaybackSettingsContribution {
           key: 'background_playback.startArmed',
           section: SettingsSection.play,
           valueType: SettingValueType.bool,
-          defaultValue: 'true',
+          defaultValue: 'false',
           widgetKind: SettingWidgetKind.custom,
           editorKey: 'bg_start_armed',
           titleKey: 'set_bg_start_armed',
           subtitleKey: 'set_bg_start_armed_desc',
           iconKey: 'bg_start_armed',
-          sortOrder: 68,
+          sortOrder: 64,
         ),
         // Group leader (exactly one row carries the group header — see
         // settings_section_order_test).
@@ -36,14 +50,14 @@ abstract final class BackgroundPlaybackSettingsContribution {
           key: 'background_playback.keepWarmPlayer',
           section: SettingsSection.play,
           valueType: SettingValueType.bool,
-          defaultValue: 'true',
+          defaultValue: 'false',
           widgetKind: SettingWidgetKind.custom,
           editorKey: 'bg_keep_warm',
           titleKey: 'set_bg_keep_warm',
           subtitleKey: 'set_bg_keep_warm_desc',
           iconKey: 'bg_keep_warm',
           groupHeaderKey: groupHeaderKey,
-          sortOrder: 67,
+          sortOrder: 63,
         ),
         SettingDef(
           key: 'background_playback.followFgSwitch',
@@ -55,7 +69,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_follow_fg',
           subtitleKey: 'set_bg_follow_fg_desc',
           iconKey: 'bg_follow_fg',
-          sortOrder: 71,
+          sortOrder: 66,
         ),
         SettingDef(
           key: 'background_playback.allowSameFile',
@@ -67,7 +81,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_allow_same_file',
           subtitleKey: 'set_bg_allow_same_file_desc',
           iconKey: 'bg_allow_same_file',
-          sortOrder: 72,
+          sortOrder: 67,
         ),
         SettingDef(
           key: 'background_playback.rateLock',
@@ -79,7 +93,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_rate_lock',
           subtitleKey: 'set_bg_rate_lock_desc',
           iconKey: 'bg_rate_lock',
-          sortOrder: 73,
+          sortOrder: 68,
         ),
         SettingDef(
           key: 'background_playback.videoLayout',
@@ -92,7 +106,74 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_video_layout',
           subtitleKey: 'set_bg_video_layout_desc',
           iconKey: 'bg_video_layout',
-          sortOrder: 74,
+          sortOrder: 69,
+        ),
+        // pip/split sub-options. Gated per layout by DefVisibility.registerKey
+        // in app_startup: a pip row is unavailable while the layout is split
+        // (and the reverse), so the settings page never offers a dead option.
+        SettingDef(
+          key: 'background_playback.pipAnchor',
+          section: SettingsSection.play,
+          valueType: SettingValueType.enumeration,
+          defaultValue: 'bottomRight',
+          enumValues: [
+            'topLeft',
+            'topCenter',
+            'topRight',
+            'centerLeft',
+            'center',
+            'centerRight',
+            'bottomLeft',
+            'bottomCenter',
+            'bottomRight',
+          ],
+          widgetKind: SettingWidgetKind.custom,
+          editorKey: 'bg_pip_anchor',
+          titleKey: 'set_bg_pip_anchor',
+          subtitleKey: 'set_bg_pip_anchor_desc',
+          iconKey: 'bg_pip_anchor',
+          sortOrder: 70,
+        ),
+        SettingDef(
+          key: 'background_playback.pipSizePercent',
+          section: SettingsSection.play,
+          valueType: SettingValueType.int,
+          defaultValue: '30',
+          clampMin: 15,
+          clampMax: 50,
+          widgetKind: SettingWidgetKind.custom,
+          editorKey: 'bg_pip_size',
+          titleKey: 'set_bg_pip_size',
+          subtitleKey: 'set_bg_pip_size_desc',
+          iconKey: 'bg_pip_size',
+          sortOrder: 71,
+        ),
+        SettingDef(
+          key: 'background_playback.splitAxis',
+          section: SettingsSection.play,
+          valueType: SettingValueType.enumeration,
+          defaultValue: 'horizontal',
+          enumValues: ['horizontal', 'vertical'],
+          widgetKind: SettingWidgetKind.custom,
+          editorKey: 'bg_split_axis',
+          titleKey: 'set_bg_split_axis',
+          subtitleKey: 'set_bg_split_axis_desc',
+          iconKey: 'bg_split_axis',
+          sortOrder: 72,
+        ),
+        SettingDef(
+          key: 'background_playback.splitPrimaryPercent',
+          section: SettingsSection.play,
+          valueType: SettingValueType.int,
+          defaultValue: '70',
+          clampMin: 30,
+          clampMax: 80,
+          widgetKind: SettingWidgetKind.custom,
+          editorKey: 'bg_split_primary',
+          titleKey: 'set_bg_split_primary',
+          subtitleKey: 'set_bg_split_primary_desc',
+          iconKey: 'bg_split_primary',
+          sortOrder: 73,
         ),
         // Informational row only: default anchoring is AUTOMATIC
         // (`resolveAutoAlignAnchor`), so no option is offered — tapping opens
@@ -107,7 +188,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_align_default',
           subtitleKey: 'set_bg_align_default_desc',
           iconKey: 'bg_align_default',
-          sortOrder: 75,
+          sortOrder: 74,
         ),
         SettingDef(
           key: 'background_playback.ratioExplicitSave',
@@ -119,19 +200,19 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_ratio_explicit_save',
           subtitleKey: 'set_bg_ratio_explicit_save_desc',
           iconKey: 'bg_ratio_explicit_save',
-          sortOrder: 76,
+          sortOrder: 75,
         ),
         SettingDef(
           key: 'background_playback.autoFocusControl',
           section: SettingsSection.play,
           valueType: SettingValueType.bool,
-          defaultValue: 'true',
+          defaultValue: 'false',
           widgetKind: SettingWidgetKind.custom,
           editorKey: 'bg_auto_focus_control',
           titleKey: 'set_bg_auto_focus',
           subtitleKey: 'set_bg_auto_focus_desc',
           iconKey: 'bg_auto_focus',
-          sortOrder: 69,
+          sortOrder: 65,
         ),
         SettingDef(
           key: 'background_playback.seekLink',
@@ -144,7 +225,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_seek_link',
           subtitleKey: 'set_bg_seek_link_desc',
           iconKey: 'bg_seek_link',
-          sortOrder: 77,
+          sortOrder: 76,
         ),
         // 副音 button stop behavior: what the quick-bar gate (and the bg stop
         // button) does on close — pause the media (re-align next time) or unload
@@ -160,7 +241,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_gate_stop_behavior',
           subtitleKey: 'set_bg_gate_stop_behavior_desc',
           iconKey: 'bg_gate_stop_behavior',
-          sortOrder: 84,
+          sortOrder: 83,
         ),
         SettingDef(
           key: 'background_playback.useSavedMapping',
@@ -172,7 +253,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_use_saved_mapping',
           subtitleKey: 'set_bg_use_saved_mapping_desc',
           iconKey: 'bg_use_saved_mapping',
-          sortOrder: 89,
+          sortOrder: 88,
         ),
         SettingDef(
           key: 'background_playback.lockLevel',
@@ -185,7 +266,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_lock_level',
           subtitleKey: 'set_bg_lock_level_desc',
           iconKey: 'bg_lock_level',
-          sortOrder: 90,
+          sortOrder: 89,
         ),
         SettingDef(
           key: 'background_playback.stepMode',
@@ -198,7 +279,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_step_mode',
           subtitleKey: 'set_bg_step_mode_desc',
           iconKey: 'bg_step_mode',
-          sortOrder: 92,
+          sortOrder: 91,
         ),
         SettingDef(
           key: 'background_playback.alignAutoPauseRemainSec',
@@ -212,7 +293,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_align_warn',
           subtitleKey: 'set_bg_align_warn_desc',
           iconKey: 'bg_align_warn',
-          sortOrder: 96,
+          sortOrder: 95,
         ),
         SettingDef(
           key: 'background_playback.exhaustedAction',
@@ -225,7 +306,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_exhausted_action',
           subtitleKey: 'set_bg_exhausted_action_desc',
           iconKey: 'bg_exhausted_action',
-          sortOrder: 98,
+          sortOrder: 96,
         ),
         // How a live run folds a membership change of a tag its sources read
         // from into the running queue.
@@ -240,7 +321,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_queue_sync_mode',
           subtitleKey: 'set_bg_queue_sync_mode_desc',
           iconKey: 'bg_queue_sync_mode',
-          sortOrder: 99,
+          sortOrder: 97,
         ),
         // Physical minimum length of an A–B mapping segment (ms).
         SettingDef(
@@ -255,7 +336,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_min_segment_span',
           subtitleKey: 'set_bg_min_segment_span_desc',
           iconKey: 'bg_min_segment_span',
-          sortOrder: 80,
+          sortOrder: 79,
         ),
         // P-handle boundary behaviour after a reverse drag.
         SettingDef(
@@ -268,7 +349,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_p_align_keep_length',
           subtitleKey: 'set_bg_p_align_keep_length_desc',
           iconKey: 'bg_p_align_keep_length',
-          sortOrder: 81,
+          sortOrder: 80,
         ),
         // Which handles spend a bundled pile before translating (P pull-away
         // and/or an A/B outward drag).
@@ -283,7 +364,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_sticky_consume',
           subtitleKey: 'set_bg_sticky_consume_desc',
           iconKey: 'bg_sticky_consume',
-          sortOrder: 82,
+          sortOrder: 81,
         ),
         // APB fg 显示窗口倍率: when the foreground is much longer than the 副音
         // file, the align editor shows only `zoom × bgDur` of fg so the A–B
@@ -300,7 +381,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_fg_window_zoom',
           subtitleKey: 'set_bg_fg_window_zoom_desc',
           iconKey: 'bg_fg_window_zoom',
-          sortOrder: 85,
+          sortOrder: 84,
         ),
         // Whether the q handle pushes the mapping (modifies the alignment) once
         // A/B reach 12/11 o'clock, instead of clamping the pan at the boundary.
@@ -314,7 +395,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_fg_window_push_bg',
           subtitleKey: 'set_bg_fg_window_push_bg_desc',
           iconKey: 'bg_fg_window_push_bg',
-          sortOrder: 86,
+          sortOrder: 85,
         ),
         // Snap-to-saved-boundary (卡值）: A / P / B stop exactly at saved
         // segment boundaries like at the 0% / 100% ends. Walls are temporary
@@ -329,7 +410,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_align_snap',
           subtitleKey: 'set_bg_align_snap_desc',
           iconKey: 'bg_align_snap',
-          sortOrder: 87,
+          sortOrder: 86,
         ),
         // How many recently released snap walls stay passable. Hitting a new
         // wall cancels the oldest release when full (1–10000, default 1).
@@ -345,7 +426,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_align_snap_release_limit',
           subtitleKey: 'set_bg_align_snap_release_limit_desc',
           iconKey: 'bg_align_snap_release_limit',
-          sortOrder: 88,
+          sortOrder: 87,
         ),
         // Informational row: opens the A/P/B guide dialog.
         SettingDef(
@@ -357,7 +438,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_segment_guide',
           subtitleKey: 'set_bg_segment_guide_desc',
           iconKey: 'bg_segment_guide',
-          sortOrder: 83,
+          sortOrder: 82,
         ),
         SettingDef(
           key: 'background_playback.alignRingAssignment',
@@ -372,7 +453,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_align_ring',
           subtitleKey: 'set_bg_align_ring_desc',
           iconKey: 'bg_align_ring',
-          sortOrder: 91,
+          sortOrder: 90,
         ),
         SettingDef(
           key: 'background_playback.quickBar',
@@ -384,7 +465,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_quick_bar',
           subtitleKey: 'set_bg_quick_bar_desc',
           iconKey: 'bg_quick_bar',
-          sortOrder: 78,
+          sortOrder: 77,
         ),
         SettingDef(
           key: 'background_playback.quickBarAlign',
@@ -397,7 +478,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_quick_bar_align',
           subtitleKey: 'set_bg_quick_bar_align_desc',
           iconKey: 'bg_quick_bar_align',
-          sortOrder: 79,
+          sortOrder: 78,
         ),
         SettingDef(
           key: 'background_playback.itemSwitch',
@@ -410,7 +491,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_item_switch',
           subtitleKey: 'set_bg_item_switch_desc',
           iconKey: 'bg_item_switch',
-          sortOrder: 94,
+          sortOrder: 93,
         ),
         SettingDef(
           key: 'background_playback.segmentSwitch',
@@ -423,7 +504,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_segment_switch',
           subtitleKey: 'set_bg_segment_switch_desc',
           iconKey: 'bg_segment_switch',
-          sortOrder: 95,
+          sortOrder: 94,
         ),
         SettingDef(
           key: 'background_playback.vmScopeMode',
@@ -436,7 +517,7 @@ abstract final class BackgroundPlaybackSettingsContribution {
           titleKey: 'set_bg_vm_scope_mode',
           subtitleKey: 'set_bg_vm_scope_mode_desc',
           iconKey: 'bg_vm_scope_mode',
-          sortOrder: 93,
+          sortOrder: 92,
         ),
       ];
 }

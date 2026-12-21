@@ -24,18 +24,16 @@ abstract final class BackgroundSyncLogic {
   /// position-sample jitter, far smaller than any meaningful tail.
   static const int kBgMasterTailGuardMs = 750;
 
-  /// Drift tolerated on a settled (no-jump) sample before 高同步 pulls the
-  /// follower back, in milliseconds.
+  /// Drift tolerated on a settled (no-jump) sample before the tick-level
+  /// detector treats it as a STALL, in milliseconds.
   ///
-  /// 高同步 (`linked` + `high`) means the two timelines advance TOGETHER, not
-  /// merely mirror discrete jumps. When one runtime stalls (a pause the other
-  /// side never mirrored, a VM transition, a decoder hiccup) the master's
-  /// position runs ahead and the counter on the follower freezes — the
-  /// "开启副音后 fg 计数不变" report. This tolerance is deliberately larger
-  /// than [kPositionToleranceMs] (sample jitter / re-anchor noise) and than a
-  /// single notify tick, so a healthy pair never seeks and only a genuine
-  /// divergence is corrected.
-  static const int kContinuousDriftToleranceMs = 500;
+  /// Event-level sync (ADR 0028) never corrects on a tick: the two runtimes
+  /// advance at the same rate between events, so a small gap is sampling noise.
+  /// A large one means one runtime stopped advancing (a pause the other side
+  /// never mirrored, a VM transition, a decoder hiccup) - the reported
+  /// "开启副音后 fg 计数不变" bug. This threshold is deliberately coarse: the
+  /// caller issues ONE resync seek per stall, never a per-tick correction.
+  static const int kStallResyncThresholdMs = 2000;
 }
 
 /// Maps the pre-split single-value 进度锁定 row (`full` | `playPauseOnly` |
@@ -307,12 +305,12 @@ enum BgMirrorAction {
 /// Order matters: a landing of our own system seek
 /// ([fgSystemSeekLanding]/[bgSystemSeekLanding]) is swallowed BEFORE any jump
 /// is interpreted, which is what breaks the fg↔bg ping-pong. An ambiguous
-/// (both moved) sample anchors. A settled sample anchors too — UNLESS 高同步
-/// has let the two positions drift past [driftToleranceMs], which is corrected
-/// in the MASTER's direction so both counters keep advancing together. Only the
-/// master side's jump drives the other (`bgJump` → fg when the panel controls
-/// 副音); a foreground-only move always maps, because that is a user gesture
-/// (a natural advance is continuous, never a jump).
+/// (both moved) sample anchors. A settled sample anchors only while it is
+/// establishing the offset; once the offset is ready it does NOTHING - sync is
+/// event-level (ADR 0028), so a tick never re-derives the offset or issues a
+/// seek. Only the master side's jump drives the other (`bgJump` → fg when the
+/// panel controls 副音); a foreground-only move always maps, because that is a
+/// user gesture (a natural advance is continuous, never a jump).
 ///
 /// A system seek that is still IN FLIGHT (issued, landing not observed yet) is
 /// handled by the caller as a hold — it must not anchor and must not mirror
@@ -329,22 +327,15 @@ BgMirrorAction resolveBgMirrorAction({
   required bool pendingStep,
   required bool mirrorStep,
   required bool lockOffsetReady,
-  int driftMs = 0,
-  int driftToleranceMs = BackgroundSyncLogic.kContinuousDriftToleranceMs,
 }) {
   if (!enabled || !positionSync || standDown) return BgMirrorAction.none;
   // Our own landings: swallow before interpreting any jump (the loop-break).
   if (bgSystemSeekLanding) return BgMirrorAction.stayBg;
   if (fgSystemSeekLanding) return BgMirrorAction.stayFg;
-  // Settled sample. 高同步 locks the two positions onto the fixed offset, so a
-  // gap past the tolerance is corrected in the MASTER's direction instead of
-  // merely re-anchoring — otherwise a stalled follower is left behind forever.
-  // A pending step owns its landing and must never be fought by this branch.
   if (!fgJump && !bgJump) {
-    if (!pendingStep && lockOffsetReady && driftMs > driftToleranceMs) {
-      return bgIsMaster ? BgMirrorAction.bgDrivesFg : BgMirrorAction.fgDrivesBg;
-    }
-    return BgMirrorAction.anchor;
+    // A settled sample never drives: once the offset is ready the pair keeps
+    // its own clocks (ADR 0028). The FIRST settled sample still anchors it.
+    return lockOffsetReady ? BgMirrorAction.none : BgMirrorAction.anchor;
   }
   if (fgJump && bgJump) return BgMirrorAction.anchor;
 
@@ -360,6 +351,35 @@ BgMirrorAction resolveBgMirrorAction({
   // A foreground-only jump is a user gesture: map it onto the 副音 queue.
   if (!lockOffsetReady) return BgMirrorAction.anchor;
   return BgMirrorAction.fgDrivesBg;
+}
+
+/// The one-shot stall latch's next state (ADR 0028).
+///
+/// A settled sample may DETECT a stall (drift past [thresholdMs]) but the
+/// caller issues at most ONE resync seek: [latch] stays set until the pair is
+/// back inside the threshold, so a follower that cannot catch up is not seeked
+/// on every tick. The latch only re-arms from a healthy sample, never from a
+/// jump (our own resync landing is a jump and must not re-trigger it).
+({bool latch, bool resync}) nextStallResync({
+  required bool latch,
+  required bool settled,
+  required int driftMs,
+  required bool pendingStep,
+  required bool lockOffsetReady,
+  bool scrubbing = false,
+  int thresholdMs = BackgroundSyncLogic.kStallResyncThresholdMs,
+}) {
+  // A scrub drag owns the foreground sample: its per-tick seeks are not user
+  // position jumps, and pulling the Sub Audio timeline mid-drag is exactly
+  // what the scrub stand-down forbids (LOCK-5). The release's own seek event
+  // re-runs the chain, so nothing is lost.
+  if (scrubbing) return (latch: latch, resync: false);
+  if (!settled) return (latch: latch, resync: false);
+  if (driftMs <= thresholdMs) return (latch: false, resync: false);
+  if (latch || pendingStep || !lockOffsetReady) {
+    return (latch: latch, resync: false);
+  }
+  return (latch: true, resync: true);
 }
 
 /// Whether a bg-master mirror target may actually be issued on this sample.

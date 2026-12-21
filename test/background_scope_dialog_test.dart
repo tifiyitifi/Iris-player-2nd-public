@@ -81,9 +81,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('bg_quick_panel')), findsOneWidget);
-    expect(find.text('Scope'), findsOneWidget);
+    expect(find.text('Sub Audio range'), findsOneWidget);
     expect(find.text('This video'), findsOneWidget);
-    expect(find.text('Smart'), findsOneWidget);
+    expect(find.text('Current (session) + saved pairings (database)'),
+        findsOneWidget);
     expect(find.text('All videos'), findsOneWidget);
     expect(find.text('Keep across restarts'), findsOneWidget);
     // Non-modal: every barrier is transparent, so no scrim dims the video.
@@ -145,11 +146,25 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Smart'));
+    // The segment row scrolls horizontally on narrow hosts (the smart label is
+    // a full sentence): bring it into view before tapping, exactly like a user.
+    await tester.scrollUntilVisible(
+      find.text('Current (session) + saved pairings (database)'),
+      120,
+      scrollable: find
+          .ancestor(
+            of: find.byType(SegmentedButton<BgApplyScope>),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+        find.text('Current (session) + saved pairings (database)'));
     await tester.pumpAndSettle();
     expect(bg.state.applyScope, BgApplyScope.smart);
     expect(
-      find.textContaining('auto-play saved Sub Audio'),
+      find.textContaining('saved Sub Audio pairing'),
       findsOneWidget,
     );
 

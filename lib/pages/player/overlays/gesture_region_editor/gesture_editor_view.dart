@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:iris/models/store/gesture_region.dart'
-    show GestureIntent, GestureLayout, GestureActionType, GestureAction;
+    show
+        GestureIntent,
+        GestureLayout,
+        GestureActionType,
+        GestureAction,
+        hasActiveTapGuard;
 import 'package:iris/features/phone/gesture_guide/controller/gesture_guide_presenter.dart'
     show describeAction, guideIntentTitle;
 import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_editor_controller.dart';
 import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_editor_models.dart';
+import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_region_settings_sheet.dart';
 import 'package:iris/store/use_app_store.dart';
 import 'package:iris/store/warning_dialogs.dart';
+import 'package:iris/utils/format_duration_human.dart';
 import 'package:iris/utils/get_localizations.dart';
 import 'package:iris/widgets/dialogs/show_confirm_suppressible_dialog.dart';
 
@@ -81,29 +88,24 @@ class GestureEditorOverlay extends HookWidget {
     }
 
     void onRegionTap(int index) async {
-      final selected = await showModalBottomSheet<GestureActionType>(
-        context: context,
-        builder: (sheetCtx) => ListView(
-          children: allowedActions.map((a) {
-            return ListTile(
-              title: Text(describeAction(GestureAction(type: a), t).label),
-              trailing: workingLayout.value.regions[index].action.type == a
-                  ? const Icon(Icons.check)
-                  : null,
-              onTap: () => Navigator.pop(context, a),
-            );
-          }).toList(),
-        ),
+      final current = workingLayout.value.regions[index];
+      final result = await showGestureRegionSettingsSheet(
+        context,
+        intent: intent,
+        allowedActions: allowedActions,
+        current: current,
+      );
+      if (result == null) return;
+
+      final regions = [...workingLayout.value.regions];
+      regions[index] = regions[index].copyWith(
+        action: GestureAction(type: result.action),
+        suppressSingleTapAfterDoubleTap:
+            result.suppressSingleTapAfterDoubleTap,
+        suppressSingleTapSeconds: result.suppressSingleTapSeconds,
       );
 
-      if (selected != null) {
-        final regions = [...workingLayout.value.regions];
-        regions[index] = regions[index].copyWith(
-          action: GestureAction(type: selected),
-        );
-
-        workingLayout.value = workingLayout.value.copyWith(regions: regions);
-      }
+      workingLayout.value = workingLayout.value.copyWith(regions: regions);
     }
 
     Future<void> onResetPressed() async {
@@ -203,11 +205,47 @@ class GestureEditorOverlay extends HookWidget {
                     child: Container(
                       decoration: BoxDecoration(border: Border.all(color: Colors.white24)),
                       child: Center(
-                        child: Text(
-                          describeAction(
-                                  workingLayout.value.regions[i].action, t)
-                              .label,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              describeAction(
+                                      workingLayout.value.regions[i].action, t)
+                                  .label,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                  color: Colors.white70, fontSize: 12),
+                            ),
+                            if (intent == GestureIntent.doubleTap &&
+                                hasActiveTapGuard(
+                                    workingLayout.value.regions[i]))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.touch_app,
+                                          size: 12, color: Colors.amberAccent),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        formatDurationHuman(
+                                            Duration(
+                                                seconds: workingLayout
+                                                    .value
+                                                    .regions[i]
+                                                    .suppressSingleTapSeconds),
+                                            t),
+                                        style: const TextStyle(
+                                            color: Colors.amberAccent,
+                                            fontSize: 10),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),

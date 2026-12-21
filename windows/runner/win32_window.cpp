@@ -218,7 +218,10 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  // WHY hwnd and not window_handle_: WM_DESTROY clears the member before the
+  // remaining teardown messages (e.g. a synchronous WM_PARENTNOTIFY from the
+  // child window) reach this handler, so the member can already be null here.
+  return DefWindowProc(hwnd, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {

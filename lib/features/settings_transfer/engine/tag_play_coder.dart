@@ -122,9 +122,14 @@ class TagPlayCoder implements SectionCoder {
 
     final repo = DbModule.tagPlayRepo;
     Map<String, TagPlayTag> existingByName = {};
+    Map<String, TagPlayTag> existingByUuid = {};
     try {
       final existing = await repo.tags();
-      for (final t in existing) existingByName[t.name] = t;
+      for (final t in existing) {
+        existingByName[t.name] = t;
+        final uuid = t.uuid;
+        if (uuid != null && uuid.isNotEmpty) existingByUuid[uuid] = t;
+      }
     } catch (_) {}
 
     for (final raw in list) {
@@ -136,14 +141,50 @@ class TagPlayCoder implements SectionCoder {
         final viewStateJson = m['viewState'] as Map<String, dynamic>?;
 
         int targetId;
-        if (resolution == TransferResolution.overwrite &&
-            existingByName.containsKey(name)) {
-          final existing = existingByName[name]!;
+        final importedUuid = tagJson['uuid'] as String?;
+        final sameUuid = importedUuid == null || importedUuid.isEmpty
+            ? null
+            : existingByUuid[importedUuid];
+        final byName = existingByName[name];
+        if (resolution == TransferResolution.overwrite && sameUuid != null) {
+          // A tag's identity is its uuid (decision 0003): overwrite an
+          // identity we already know by updating THAT row, even when another
+          // local tag currently holds the imported name. Matching by name
+          // here could write one uuid onto two rows (an ambiguous scenario
+          // tag source afterwards).
+          targetId = sameUuid.id;
+          try {
+            final imported = TagPlayTag.fromJson(tagJson);
+            await repo.updateTag(imported.copyWith(id: targetId),
+                adoptUuid: true);
+          } catch (_) {}
+        } else if (resolution == TransferResolution.overwrite &&
+            byName != null) {
+          final existing = byName;
           targetId = existing.id;
           try {
             final imported = TagPlayTag.fromJson(tagJson);
-            await repo.updateTag(imported.copyWith(id: targetId));
+            await repo.updateTag(
+              imported.copyWith(
+                id: targetId,
+                // Local-only identity/preferences must not be reset by an
+                // export that predates them.
+                uuid: imported.uuid ?? existing.uuid,
+              ),
+              // Adopt the exported identity only when it is free (or already
+              // this row's): a uuid another tag owns must never be duplicated.
+              adoptUuid: imported.uuid != null &&
+                  (sameUuid == null || sameUuid.id == existing.id),
+            );
           } catch (_) {}
+        } else if (sameUuid != null) {
+          // A tag's identity is its uuid: an appended export that carries a
+          // uuid we already have is the SAME tag, not a second one. Creating
+          // a renamed copy with that uuid made the uuid lookup ambiguous (a
+          // scenario tag source could resolve to the wrong row) and left two
+          // rows with one identity. Keep the local row's own metadata and
+          // append only its members.
+          targetId = sameUuid.id;
         } else {
           String targetName = name;
           if (existingByName.containsKey(name) &&
@@ -156,8 +197,22 @@ class TagPlayCoder implements SectionCoder {
             final imported = TagPlayTag.fromJson(
                 Map<String, dynamic>.from(tagJson)..['name'] = targetName);
             final created = await repo.createTag(
-                name: targetName, description: imported.description);
+              name: targetName,
+              description: imported.description,
+              retention: imported.retention,
+              resumeWindow: imported.resumeWindow,
+              // Keep the portable identity so scenario tag sources in the same
+              // export resolve to THIS row.
+              uuid: imported.uuid,
+            );
             targetId = created.id;
+            // A payload with two entries of one uuid must not create a second
+            // duplicate: later entries resolve to the row just created.
+            existingByName[targetName] = created;
+            final createdUuid = created.uuid;
+            if (createdUuid != null && createdUuid.isNotEmpty) {
+              existingByUuid[createdUuid] = created;
+            }
           } catch (_) {
             final created = await repo.createTag(name: targetName);
             targetId = created.id;
@@ -184,6 +239,22 @@ class TagPlayCoder implements SectionCoder {
             await repo.saveState(vs);
           } catch (_) {}
         }
+        // Keep the lookup indexes current for the remaining entries: this
+        // entry may have renamed or re-identified the row, and a stale name
+        // entry would let a later entry clobber it (or miss it by its new
+        // name).
+        try {
+          final stored = await repo.tagById(targetId);
+          if (stored != null) {
+            existingByName.removeWhere((_, t) => t.id == targetId);
+            existingByUuid.removeWhere((_, t) => t.id == targetId);
+            existingByName[stored.name] = stored;
+            final storedUuid = stored.uuid;
+            if (storedUuid != null && storedUuid.isNotEmpty) {
+              existingByUuid[storedUuid] = stored;
+            }
+          }
+        } catch (_) {}
         results.add(
             TransferItemResult(section: sectionKey, label: name, ok: true));
       } catch (e) {

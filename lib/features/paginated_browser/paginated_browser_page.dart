@@ -217,8 +217,10 @@ class PaginatedBrowserPage<T> extends HookWidget {
           // until the user switched again.
           final located = await _goToCurrent(
             itemScrollController,
+            itemPositionsListener,
             dataSource,
             expectedToken: token,
+            skipIfVisible: true,
           );
           if (located) lastFollowedToken.value = token;
         });
@@ -312,7 +314,12 @@ class PaginatedBrowserPage<T> extends HookWidget {
           // Bottom section: breadcrumb/search-bar slot + divider + toolbar.
           // keyboardAware → reacts to the IME inset (search bar rises,
           // toolbar hidden while typing) without rebuilding the content.
-          _buildBottomBarInScope(context, controller, itemScrollController),
+          _buildBottomBarInScope(
+            context,
+            controller,
+            itemScrollController,
+            itemPositionsListener,
+          ),
         ],
       );
     } else {
@@ -338,7 +345,11 @@ class PaginatedBrowserPage<T> extends HookWidget {
                       dataSource: dataSource,
                       onClose: onClose,
                       onGoToCurrent: dataSource.supportsCurrentItem
-                          ? () => _goToCurrent(itemScrollController, dataSource)
+                          ? () => _goToCurrent(
+                                itemScrollController,
+                                itemPositionsListener,
+                                dataSource,
+                              )
                           : null,
                       overflowActions: overflowActions,
                       offset: floatingBarOffset,
@@ -401,8 +412,10 @@ class PaginatedBrowserPage<T> extends HookWidget {
   /// instead of assuming it succeeded.
   Future<bool> _goToCurrent(
     ItemScrollController itemScrollController,
+    ItemPositionsListener itemPositionsListener,
     PaginatedBrowserDataSource<T> dataSource, {
     Object? expectedToken,
+    bool skipIfVisible = false,
   }) async {
     final index = await dataSource.resolveCurrentItemIndex();
     if (index == null) return false;
@@ -413,25 +426,44 @@ class PaginatedBrowserPage<T> extends HookWidget {
     }
     final targetPage =
         dataSource.pageForIndex(index).clamp(0, dataSource.totalPages - 1);
-    if (targetPage != dataSource.currentPage) {
+    final pageChanged = targetPage != dataSource.currentPage;
+    if (pageChanged) {
       await dataSource.fetchPage(targetPage, dataSource.pageSize);
     }
-    await _centerCurrent(itemScrollController, dataSource, index);
+    await _centerCurrent(
+      itemScrollController,
+      dataSource,
+      index,
+      itemPositionsListener: itemPositionsListener,
+      // The listener still holds the previous page's positions until the new
+      // page lays out, so a page change always centers.
+      skipIfVisible: skipIfVisible && !pageChanged,
+    );
     return true;
   }
 
   Future<void> _centerCurrent(
     ItemScrollController itemScrollController,
     PaginatedBrowserDataSource<T> dataSource,
-    int index,
-  ) async {
+    int index, {
+    ItemPositionsListener? itemPositionsListener,
+    bool skipIfVisible = false,
+  }) async {
     final row = dataSource.rowInCurrentPage(index);
     if (row < 0 || row >= dataSource.items.length) return;
     if (!itemScrollController.isAttached) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (itemScrollController.isAttached) {
-        itemScrollController.jumpTo(index: row, alignment: 0.5);
+      if (!itemScrollController.isAttached) return;
+      if (skipIfVisible && itemPositionsListener != null) {
+        final fullyVisible = itemPositionsListener.itemPositions.value.any(
+          (position) =>
+              position.index == row &&
+              position.itemLeadingEdge >= 0 &&
+              position.itemTrailingEdge <= 1,
+        );
+        if (fullyVisible) return;
       }
+      itemScrollController.jumpTo(index: row, alignment: 0.5);
     });
   }
 
@@ -593,6 +625,7 @@ class PaginatedBrowserPage<T> extends HookWidget {
     BuildContext context,
     PaginatedBrowserController<T> controller,
     ItemScrollController itemScrollController,
+    ItemPositionsListener itemPositionsListener,
   ) {
     return ListenableBuilder(
       listenable: dataSource,
@@ -603,7 +636,12 @@ class PaginatedBrowserPage<T> extends HookWidget {
           height: 0,
           color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.25),
         ),
-        toolbar: _buildToolbar(context, controller, itemScrollController),
+        toolbar: _buildToolbar(
+          context,
+          controller,
+          itemScrollController,
+          itemPositionsListener,
+        ),
       ),
     );
   }
@@ -615,9 +653,14 @@ class PaginatedBrowserPage<T> extends HookWidget {
     BuildContext context,
     PaginatedBrowserController<T> controller,
     ItemScrollController itemScrollController,
+    ItemPositionsListener itemPositionsListener,
   ) {
     final VoidCallback? onGoToCurrent = dataSource.supportsCurrentItem
-        ? () => _goToCurrent(itemScrollController, dataSource)
+        ? () => _goToCurrent(
+              itemScrollController,
+              itemPositionsListener,
+              dataSource,
+            )
         : null;
 
     if (toolbarLayout == BrowserToolbarLayout.compactSingleLine) {

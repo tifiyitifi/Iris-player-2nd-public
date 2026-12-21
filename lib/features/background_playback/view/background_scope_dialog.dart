@@ -52,15 +52,15 @@ class BackgroundScopePanelContent extends HookWidget {
               segments: [
                 ButtonSegment(
                   value: BgApplyScope.currentOnly,
-                  label: Text(t.bg_scope_current_only),
+                  label: _segmentLabel(t.bg_scope_current_only),
                 ),
                 ButtonSegment(
                   value: BgApplyScope.smart,
-                  label: Text(t.bg_scope_smart),
+                  label: _segmentLabel(t.bg_scope_smart),
                 ),
                 ButtonSegment(
                   value: BgApplyScope.all,
-                  label: Text(t.bg_scope_all),
+                  label: _segmentLabel(t.bg_scope_all),
                 ),
               ],
               selected: {scope},
@@ -243,3 +243,11 @@ String _desc(BgApplyScope scope, AppLocalizations t) => switch (scope) {
       BgApplyScope.smart => t.bg_scope_smart_desc,
       BgApplyScope.all => t.bg_scope_all_desc,
     };
+
+/// Caps a segment's intrinsic width so the row stays inside the dialog (and
+/// therefore tappable): the smart scope's label is a full sentence and would
+/// otherwise push even the first segment past the visible viewport.
+Widget _segmentLabel(String text) => ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 200),
+      child: Text(text, softWrap: true, textAlign: TextAlign.center),
+    );

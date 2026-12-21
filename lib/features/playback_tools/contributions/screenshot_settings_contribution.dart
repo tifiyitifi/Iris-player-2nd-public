@@ -23,6 +23,11 @@ abstract final class ScreenshotSettingsContribution {
       titleKey: 'screenshot_save_path',
       subtitleKey: 'screenshot_save_path_desc',
       iconKey: 'screenshot_save_path',
+      // Own group for BOTH screenshot rows (the desktop row below inherits):
+      // on Android the desktop-tools leader above is filtered out, so without
+      // a leader of its own the rows would inherit the label of the last
+      // visible leader (Sub Audio).
+      groupHeaderKey: 'group_screenshots',
       platforms: ['android', 'ios'],
       sortOrder: 103,
     ),

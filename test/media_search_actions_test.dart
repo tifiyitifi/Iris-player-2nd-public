@@ -16,6 +16,7 @@ import 'package:iris/features/media_library/store/use_media_lib_browser_store.da
 import 'package:iris/features/media_library/view/content/store/use_media_lib_content_store.dart';
 import 'package:iris/features/paginated_browser/models/generic_browser_models.dart';
 import 'package:iris/features/scenario_playback/playback/playback_provider_registry.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/l10n/app_localizations.dart';
 import 'package:iris/l10n/app_localizations_zh.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
@@ -476,6 +477,100 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(actions.map((a) => a.label), ['Override Queue', 'Append Queue']);
+      ds.dispose();
+    });
+  });
+
+  group('background search (副音 target)', () {
+    MediaSearchDataSource bgDataSource(String scenarioId) =>
+        MediaSearchDataSource(
+          searchContext: SearchContext(
+            entryContext: SearchEntryContext.scenarioQueue,
+            scenarioId: scenarioId,
+            sources: const [],
+            explicitItems: const [],
+          ),
+          queueOverride: true,
+          target: ScenarioSurfaceTarget.background,
+        );
+
+    testWidgets('trailing actions never offer a foreground queue action',
+        (tester) async {
+      final ds = bgDataSource('bg-scn');
+      late List<GenericItemAction<SearchResultItem>> actions;
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(builder: (context) {
+            actions = ds.getItemTrailingActions(context, item);
+            return const SizedBox();
+          }),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(actions.map((a) => a.label), ['Play single']);
+      ds.dispose();
+    });
+
+    testWidgets('no multi-select actions are built', (tester) async {
+      final ds = bgDataSource('bg-scn');
+      late List<CustomSelectionAction<SearchResultItem>> actions;
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(builder: (context) {
+            actions = ds.buildCustomSelectionActions(context);
+            return const SizedBox();
+          }),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(actions, isEmpty);
+      ds.dispose();
+    });
+
+    testWidgets('a row tap lands in the addressed instance, never the fg',
+        (tester) async {
+      final store = usePlaybackScenarioStore();
+      final fg = await store.ensureSystemPlayingScenario();
+      await store.clearSources(fg.id);
+      await store.addSourceFor(fg.id,
+          storageId: 's', path: 'fgdir', recursive: true);
+      await seedFile('s', 'fgdir/fg.mp4');
+
+      final searched = await store.createScenario('bg-search-target');
+      await store.addSourceFor(searched.id,
+          storageId: 's', path: 'bgdir', recursive: true);
+      await seedFile('s', 'bgdir/bg.mp4');
+
+      useMediaLibBrowserStore().openSearch();
+      final ds = bgDataSource(searched.id);
+      const bgItem = SearchResultItem(
+        storageId: 's',
+        path: 'bgdir/bg.mp4',
+        name: 'bg.mp4',
+        origin: SearchResultOrigin.dbSource,
+      );
+
+      await tapItem(tester, ds, bgItem);
+      // The row RESOLVED (it is in the addressed scenario) and reached the
+      // 副音 landing, which refuses it because the 副音 workspace has no such
+      // source: the bg-specific dialog, not the generic play error.
+      await pumpUntil(
+        tester,
+        () async => tester.any(find.text('不在副音列表中')),
+        'background tap did not reach the Sub Audio landing',
+      );
+      expect(find.text('播放出错'), findsNothing);
+
+      final fgSources = await DbModule.scenarioRepo.getSources(fg.id);
+      expect(fgSources.map((s) => s.path), isNot(contains('bgdir')),
+          reason: 'the 副音 search must not retarget the foreground');
+      expect(usePlaybackScenarioStore().systemPlayingScenario?.id, fg.id);
       ds.dispose();
     });
   });

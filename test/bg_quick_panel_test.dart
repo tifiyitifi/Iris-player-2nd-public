@@ -82,7 +82,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('bg_quick_panel')), findsOneWidget);
-    expect(find.text('Scope'), findsOneWidget);
+    expect(find.text('Sub Audio range'), findsOneWidget);
     expect(find.text('This video'), findsOneWidget);
     // Non-modal: every barrier is transparent (the base route carries a
     // colorless one), so no scrim ever dims the video.

@@ -4,6 +4,7 @@ import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/background_playback/services/bg_vm_visibility.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/view/background_quick_bar.dart';
+import 'package:iris/features/background_playback/view/bg_projected_slider.dart';
 import 'package:iris/features/control_group/model/enum/player_control_group.dart';
 import 'package:iris/features/control_group/store/use_control_group_store.dart';
 import 'package:iris/features/virtual_media/interaction/ui/vm_dual_time.dart';
@@ -42,7 +43,9 @@ class DesktopStackedControlLayout extends HookWidget {
         duration: player.duration,
       ),
     );
-
+    // The stacked slider below can be the parked 副音 projection; the time row
+    // must read the same axis or it shows the video's clock next to a 副音 thumb.
+    final projected = useBgProjectedSliderView(context);
     final color = controls.color;
 
     // B-scheme dual time (VM-only): the row has horizontal room, so the sub
@@ -50,7 +53,7 @@ class DesktopStackedControlLayout extends HookWidget {
     // Suppressed while the controls target 副音 (bg is a real single file).
     final vmItemRaw = useVmPlaybackStore().select(context, (s) => s.item);
     final bgIsControl = useBackgroundPlaybackStore()
-        .select(context, (s) => s.bgOwnsControls);
+        .select(context, (s) => s.bgUiTarget);
     final vmSync = useAppStore().select(context, (s) => s.vmDualTimeSync);
     final vmDual = VmDualTime.resolve(
       vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsControl),
@@ -94,7 +97,7 @@ class DesktopStackedControlLayout extends HookWidget {
               Text.rich(
                 TextSpan(
                   text:
-                      '${formatDurationToMinutes(Duration(milliseconds: vmDual.displayVirtualMs))} / ${formatDurationToMinutes(progress.duration)}',
+                      '${formatDurationToMinutes(projected?.position ?? Duration(milliseconds: vmDual.displayVirtualMs))} / ${formatDurationToMinutes(projected?.duration ?? progress.duration)}',
                   style: TextStyle(color: color, height: 2),
                   children: [
                     if (showVmSub)

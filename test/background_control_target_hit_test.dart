@@ -121,6 +121,34 @@ void main() {
     );
   });
 
+  testWidgets('the blue frame follows the UI target, not audibility',
+      (tester) async {
+    await armBackgroundTarget();
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(bgOutOfScope: true));
+
+    await tester.pumpWidget(_providerScope(
+      MaterialApp(home: Scaffold(body: barStack(wrapBar: true))),
+    ));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey('bg_control_target_indicator')),
+      findsOneWidget,
+      reason: 'a parked pair stays addressable, so the frame stays',
+    );
+
+    bg.set(bg.state.copyWith(bgExhausted: true));
+    await tester.pumpAndSettle();
+    expect(bg.state.bgUiTarget, isFalse);
+
+    expect(
+      find.byKey(const ValueKey('bg_control_target_indicator')),
+      findsNothing,
+      reason: 'the terminal stopRestoreFg state hands the pair back',
+    );
+  });
+
   testWidgets('the frame hugs the bar, not the whole screen', (tester) async {
     await armBackgroundTarget();
 
@@ -142,3 +170,4 @@ void main() {
     expect(frame.height, lessThanOrEqualTo(68));
   });
 }
+

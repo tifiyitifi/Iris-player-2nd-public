@@ -49,6 +49,13 @@ class ScenarioSourcesDao extends DatabaseAccessor<AppDatabase>
     return (delete(scenarioSourcesTable)..where((t) => t.id.equals(sourceId))).go();
   }
 
+  Future<String?> scenarioIdOfSource(int sourceId) async {
+    final row = await (select(scenarioSourcesTable)
+          ..where((t) => t.id.equals(sourceId)))
+        .getSingleOrNull();
+    return row?.scenarioId;
+  }
+
   Future<void> deleteByScenario(String scenarioId) {
     return (delete(scenarioSourcesTable)..where((t) => t.scenarioId.equals(scenarioId))).go();
   }

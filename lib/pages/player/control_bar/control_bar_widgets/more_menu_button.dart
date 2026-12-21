@@ -190,6 +190,8 @@ class MoreMenuButton extends HookWidget {
         DesktopShortcutHintTarget.settings => PotPlayerAction.settings,
         DesktopShortcutHintTarget.exit => PotPlayerAction.exitApp,
         DesktopShortcutHintTarget.jumpToTime => PotPlayerAction.jumpToTime,
+        DesktopShortcutHintTarget.videoTransform =>
+          PotPlayerAction.videoTransformPanel,
       };
       if (action == null) return base;
       final overrides = KeybindCodec.decodeOverrides(keybindJson);
@@ -206,6 +208,8 @@ class MoreMenuButton extends HookWidget {
     final String? settingsHint = hintForTarget(DesktopShortcutHintTarget.settings);
     final String? exitHint = hintForTarget(DesktopShortcutHintTarget.exit);
     final String? jumpHint = hintForTarget(DesktopShortcutHintTarget.jumpToTime);
+    final String? videoTransformHint =
+        hintForTarget(DesktopShortcutHintTarget.videoTransform);
     final String? subtitleHint = shortcutHintLabelFor(ShortcutHintKind.subtitleAudio, effectiveScheme);
 
     final double sidewayW = useAppStore().select(context, (s) => s.sidewayPanelWidthPct);
@@ -292,9 +296,10 @@ class MoreMenuButton extends HookWidget {
           _rateItem(context, t, rate),
         if (shouldShowSidePanelEntry)
           _unifiedSidePanelItem(context, t, sidePanelTitle),
-        // 画面调整 — session-scoped mirror/rotation/color. Low-frequency viewing
-        // adjustment, so it lives in More (same reasoning as seek-step).
-        _videoTransformItem(context, t, popupDirection),
+        // 画面调整 — mirror/rotation/color, scoped to this video or the run.
+        // Low-frequency viewing adjustment, so it lives in More (same
+        // reasoning as seek-step).
+        _videoTransformItem(context, t, popupDirection, videoTransformHint),
         // Fine-tune range retired — dial axis strip now mirrors global seek step.
         // (The More-menu entry is gone; the dialog itself is still reachable
         // from Settings → Play.)
@@ -617,14 +622,15 @@ class MoreMenuButton extends HookWidget {
     );
   }
 
-  /// 画面调整 — opens the session-scoped mirror/rotation/color panel.
+  /// 画面调整 — opens the mirror/rotation/color panel.
   PopupMenuItem _videoTransformItem(
-      BuildContext context, t, PopupDirection dir) {
+      BuildContext context, t, PopupDirection dir, String? hint) {
     return PopupMenuItem(
       child: ListTile(
         mouseCursor: SystemMouseCursors.click,
         leading: const Icon(Icons.tune_rounded, size: kMenuTileIconSizeTiny),
         title: Text(t.menu_video_transform),
+        trailing: _hintFromLabel(context, hint),
       ),
       onTap: () => showControlForHover(showPopup(
         context: context,
@@ -727,7 +733,7 @@ class MoreMenuButton extends HookWidget {
     final scenario = usePlaybackScenarioStore().state;
     final bool useScenario =
         !app.useLegacyStoragePersistence && app.useScenarioDrivenPlayback;
-    final bool shuffleOn = bg.bgOwnsControls
+    final bool shuffleOn = bg.bgUiTarget
         ? bg.shuffle
         : (useScenario ? scenario.activeScenarioShuffled : app.shuffle);
     final Repeat repeat =

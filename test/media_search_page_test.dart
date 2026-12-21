@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
+import 'package:iris/features/media_library/search/data_source/media_search_data_source.dart';
 import 'package:iris/features/media_library/search/model/search_context.dart';
 import 'package:iris/features/media_library/search/model/search_result_item.dart';
 import 'package:iris/features/media_library/search/model/search_scope.dart';
@@ -10,6 +11,7 @@ import 'package:iris/features/media_library/search/view/media_search_page.dart';
 import 'package:iris/features/media_library/search/view/widgets/media_search_bar.dart';
 import 'package:iris/features/paginated_browser/paginated_browser_page.dart';
 import 'package:iris/features/paginated_browser/widgets/dynamic_responsive_bar.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/l10n/app_localizations.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/models/db/db_module.dart';
@@ -164,5 +166,25 @@ void main() {
       find.byWidgetPredicate((w) => w is DynamicResponsiveBar),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a parked 副音 session is not resumed by the foreground page',
+      (tester) async {
+    final bg = MediaSearchDataSource(
+      searchContext: const SearchContext(
+        entryContext: SearchEntryContext.scenarioQueue,
+        scenarioId: 'bg',
+      ),
+      queueOverride: true,
+      target: ScenarioSurfaceTarget.background,
+    );
+    useSearchBrowserStore().parkSession(bg);
+
+    await pumpSearchPage(tester, insetNotifier: ValueNotifier<double>(0));
+
+    expect(useSearchBrowserStore().parkedSearchSession, isNull);
+    // A mismatched parked session is disposed (the page builds a fresh one
+    // from its own context), so using it now trips the debug assertion.
+    expect(() => bg.addListener(() {}), throwsFlutterError);
   });
 }

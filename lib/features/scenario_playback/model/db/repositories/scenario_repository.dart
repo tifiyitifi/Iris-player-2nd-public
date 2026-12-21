@@ -292,27 +292,38 @@ class ScenarioRepository {
   Future<List<ScenarioSource>> getSources(String scenarioId) =>
       sourcesDao.getByScenario(scenarioId);
 
-  /// The `(storageId, path)` a prospective source row is stored under.
+  /// The `(storageId, path)` a prospective PATH source row is stored under.
   ///
-  /// A source is path-based only: a tag membership is a VIEW over a scenario
-  /// (`TagViewResolver`), never a source row, so there is no sentinel identity
-  /// to encode here.
+  /// Tag sources use `storageId = path = ''` and are identified by
+  /// [sourceIdentityKey]'s tag branch instead.
   static ({String storageId, String path}) _storedIdentity({
     required String storageId,
     required String path,
   }) =>
       (storageId: storageId, path: path);
 
-  /// Canonical identity key of a prospective source row — the same key the
-  /// table's UNIQUE(scenario_id, storage_id, path) is enforced on. Import uses
-  /// it to drop a duplicate a hand-edited / foreign export may repeat, instead
-  /// of letting the constraint reject the row (or abort the whole scenario on
-  /// `skipErrors: false`).
+  /// Canonical identity key of a prospective source row.
+  ///
+  /// Path sources key on `(storageId, path)`. Tag sources key on the portable
+  /// tag uuid (falling back to the local id) — never on the empty path, or two
+  /// tag sources in one scenario would look identical.
   static String sourceIdentityKey({
     required String storageId,
     required String path,
-  }) =>
-      canonicalKey(storageId, path);
+    String? tagUuid,
+    int? tagId,
+  }) {
+    if (tagUuid != null && tagUuid.isNotEmpty) return 'tag:$tagUuid';
+    if (tagId != null) return 'tag:#$tagId';
+    return canonicalKey(storageId, path);
+  }
+
+  static String _rowIdentity(ScenarioSource source) => sourceIdentityKey(
+        storageId: source.storageId,
+        path: source.path,
+        tagUuid: source.tagUuid,
+        tagId: source.tagId,
+      );
 
   /// Adds one source, idempotent on the table's business key
   /// UNIQUE(scenario_id, storage_id, path).
@@ -330,6 +341,9 @@ class ScenarioRepository {
     ScenarioSourceKind kind = ScenarioSourceKind.folder,
     ScenarioPlacement? placement,
     bool updatePlacement = false,
+    // Tag source identity (`kind: tagMembers`). Storage/path stay empty.
+    int? tagId,
+    String? tagUuid,
     // Import-only: keep the exported append stamp so a custom queue's
     // head/tail block recency survives a backup restore.
     DateTime? createdAt,
@@ -337,29 +351,68 @@ class ScenarioRepository {
     final id = _storedIdentity(storageId: storageId, path: path);
     await db.transaction(() async {
       final existing = await sourcesDao.getByScenario(scenarioId);
-      final key = canonicalKey(id.storageId, id.path);
+      final isTag = tagId != null;
+      final key = sourceIdentityKey(
+        storageId: id.storageId,
+        path: id.path,
+        tagUuid: tagUuid,
+        tagId: tagId,
+      );
       ScenarioSource? stored;
       for (final e in existing) {
-        if (canonicalKey(e.storageId, e.path) == key) {
+        if (_rowIdentity(e) == key) {
           stored = e;
           break;
         }
       }
+      // The tag rows' business key is (scenario, tag_id): a row already
+      // holding this LOCAL id is this tag even when its uuid is absent or
+      // stale. Converging on it keeps the insert below from throwing on that
+      // unique index, and lets the branch heal the identity pair.
+      if (stored == null && isTag) {
+        for (final e in existing) {
+          if (e.tagId == tagId) {
+            stored = e;
+            break;
+          }
+        }
+      }
       if (stored != null) {
-        // Recursion is the only dimension the UNIQUE key lets vary: promote a
-        // stored non-recursive row instead of dropping the wider scope. A
-        // re-add with a head/tail placement also MOVES the existing row, and an
-        // explicit band drop (`updatePlacement`) may deliberately move it back
-        // to the middle (placement null) so a drop on the middle third unpins.
-        final promoteRecursive = !stored.recursive && recursive;
+        // Recursion is the only dimension a path source's key lets vary:
+        // promote a stored non-recursive row instead of dropping the wider
+        // scope. A re-add with a head/tail placement also MOVES the existing
+        // row, and an explicit band drop (`updatePlacement`) may deliberately
+        // move it back to the middle (placement null) so a drop on the middle
+        // third unpins. A tag source is always whole-tag.
+        final promoteRecursive = !isTag && !stored.recursive && recursive;
         final movePlacement =
             _movesPlacement(stored.placement, placement, updatePlacement);
-        if (promoteRecursive || movePlacement) {
+        // The identity pair (uuid + local id cache) must not stay half-stale:
+        // the uuid is authoritative, the id is only a cache of it. Each side is
+        // healed only when no OTHER row already owns the value (the unique
+        // indexes forbid a duplicate).
+        final bool uuidHeldElsewhere = isTag &&
+            tagUuid != null &&
+            tagUuid.isNotEmpty &&
+            existing.any((e) => e.id != stored!.id && e.tagUuid == tagUuid);
+        final bool idHeldElsewhere = isTag &&
+            existing.any((e) => e.id != stored!.id && e.tagId == tagId);
+        final bool healTagUuid = isTag &&
+            tagUuid != null &&
+            stored.tagUuid == null &&
+            !uuidHeldElsewhere;
+        final bool healTagId =
+            isTag && stored.tagId != tagId && !idHeldElsewhere;
+        if (promoteRecursive || movePlacement || healTagUuid || healTagId) {
           // A head/tail re-drop is a new append action (decision 0014), so a
           // whole-source block moves to the newest end of its block.
           final rePin = movePlacement && placement != null;
           await sourcesDao.upsert(stored.copyWith(
             recursive: promoteRecursive ? true : stored.recursive,
+            tagUuid: isTag
+                ? (healTagUuid ? tagUuid : stored.tagUuid)
+                : stored.tagUuid,
+            tagId: isTag ? (healTagId ? tagId : stored.tagId) : stored.tagId,
             // A middle-band drop (`updatePlacement`) writes null; any other
             // re-add keeps whatever the stored row had.
             placement: (placement != null || updatePlacement)
@@ -375,10 +428,12 @@ class ScenarioRepository {
         ScenarioSource(
           id: 0,
           scenarioId: scenarioId,
-          storageId: id.storageId,
-          path: id.path,
-          recursive: recursive,
-          sourceKind: kind,
+          storageId: isTag ? '' : id.storageId,
+          path: isTag ? '' : id.path,
+          recursive: isTag ? true : recursive,
+          sourceKind: isTag ? ScenarioSourceKind.tagMembers : kind,
+          tagId: tagId,
+          tagUuid: tagUuid,
           sortOrder: sortOrder,
           placement: placement,
           createdAt: createdAt ?? DateTime.now(),
@@ -387,7 +442,11 @@ class ScenarioRepository {
     });
   }
 
-  Future<void> removeSource(int sourceId) => sourcesDao.deleteSource(sourceId);
+  Future<String?> removeSource(int sourceId) async {
+    final scenarioId = await sourcesDao.scenarioIdOfSource(sourceId);
+    await sourcesDao.deleteSource(sourceId);
+    return scenarioId;
+  }
 
   Future<void> clearSources(String scenarioId) =>
       sourcesDao.deleteByScenario(scenarioId);
@@ -431,7 +490,9 @@ class ScenarioRepository {
 
       final existing = await sourcesDao.getByScenario(scenarioId);
       final storedByKey = <String, ScenarioSource>{
-        for (final e in existing) canonicalKey(e.storageId, e.path): e,
+        for (final e in existing)
+          if (e.tagId == null && e.tagUuid == null)
+            canonicalKey(e.storageId, e.path): e,
       };
       var order = await sourcesDao.nextSortOrder(scenarioId);
       for (final spec in merged.values) {
@@ -493,12 +554,10 @@ class ScenarioRepository {
     await db.transaction(() async {
       final sources = await sourcesDao.getByScenario(sourceScenarioId);
       final existing = await sourcesDao.getByScenario(targetScenarioId);
-      final seenKeys = {
-        for (final e in existing) canonicalKey(e.storageId, e.path),
-      };
+      final seenKeys = {for (final e in existing) _rowIdentity(e)};
       var order = await sourcesDao.nextSortOrder(targetScenarioId);
       for (final s in sources) {
-        final key = canonicalKey(s.storageId, s.path);
+        final key = _rowIdentity(s);
         if (seenKeys.contains(key)) continue;
         seenKeys.add(key);
         await sourcesDao.upsert(s.copyWith(
@@ -514,11 +573,9 @@ class ScenarioRepository {
   /// target (D7 append dedup). New sources are appended after the target's
   /// existing sources with continuing sortOrder.
   ///
-  /// The dedup key is the canonical [canonicalKey] form (see [copySources]):
-  /// the `scenario_sources` table's UNIQUE(scenario_id, storage_id, path)
-  /// constraint is enforced on the canonical DB path, so raw legacy slash
-  /// variants of the same folder must collapse to one key — within the source
-  /// list itself (legacy dirty data) as well as against the target.
+  /// The dedup key covers path rows (canonical `(storageId, path)`, see
+  /// [copySources]) and tag rows (portable tag uuid), so a tag source is never
+  /// mistaken for another tag or for the empty path source.
   Future<void> copySourcesDedup({
     required String sourceScenarioId,
     required String targetScenarioId,
@@ -526,12 +583,10 @@ class ScenarioRepository {
     await db.transaction(() async {
       final sources = await sourcesDao.getByScenario(sourceScenarioId);
       final existing = await sourcesDao.getByScenario(targetScenarioId);
-      final seenKeys = {
-        for (final e in existing) canonicalKey(e.storageId, e.path),
-      };
+      final seenKeys = {for (final e in existing) _rowIdentity(e)};
       var order = await sourcesDao.nextSortOrder(targetScenarioId);
       for (final s in sources) {
-        final key = canonicalKey(s.storageId, s.path);
+        final key = _rowIdentity(s);
         if (seenKeys.contains(key)) continue;
         seenKeys.add(key);
         await sourcesDao.upsert(s.copyWith(
@@ -555,7 +610,7 @@ class ScenarioRepository {
       final keep = <String, ScenarioSource>{};
       final promoted = <ScenarioSource>[];
       for (final s in all) {
-        final key = canonicalKey(s.storageId, s.path);
+        final key = _rowIdentity(s);
         final prior = keep[key];
         if (prior == null) {
           keep[key] = s;
@@ -599,7 +654,7 @@ class ScenarioRepository {
       final keep = <String, ScenarioSource>{};
       final promoted = <ScenarioSource>[];
       for (final s in all) {
-        final key = '${s.scenarioId}|${canonicalKey(s.storageId, s.path)}';
+        final key = '${s.scenarioId}|${_rowIdentity(s)}';
         final prior = keep[key];
         if (prior == null) {
           keep[key] = s;

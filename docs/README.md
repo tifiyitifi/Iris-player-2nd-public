@@ -55,7 +55,7 @@ docs/
       tasks.md                            open work and accepted gaps
       decisions/                          append-only ADRs
         README.md
-        0001-...md ... 0009-...md
+        0001-...md ... 0010-...md
     gravity_orientation/                  Gravity-following window orientation
       README.md                           what the reader sees; scope; code map
       spec.md                             SDD: requirements (EARS)
@@ -100,6 +100,50 @@ docs/
       decisions/                          append-only ADRs
         README.md
         0001-...md ... 0014-...md
+    gesture-regions/                      Region gestures + single-tap guard
+      README.md                           what the reader sees; scope; code map
+      spec.md                             SDD: requirements (EARS)
+      design.md                           SDD: mechanism, data model, invariants
+      rules.md                            BDD+TDD: normative case register
+      recurrences.md                      the complaints and couplings that return
+      testing.md                          TDD: gates, fixtures, device checks
+      tasks.md                            open work and accepted gaps
+      decisions/                          append-only ADRs
+        README.md
+        0001-...md ... 0003-...md
+    tag_source/                           Tag as a pinned browser entry + scenario source
+      README.md                           what the reader sees; scope; code map
+      spec.md                             SDD: requirements (EARS)
+      design.md                           SDD: mechanism, data model, invariants
+      rules.md                            BDD+TDD: normative case register
+      recurrences.md                      the complaints and couplings that return
+      testing.md                          TDD: gates, fixtures, device checks
+      tasks.md                            open work and accepted gaps
+      decisions/                          append-only ADRs
+        README.md
+        0001-...md ... 0004-...md
+    title_overlay/                        Control bar + brief hover title lines
+      README.md                           what the reader sees; scope; code map
+      spec.md                             SDD: requirements (EARS)
+      design.md                           SDD: mechanism, data model, invariants
+      rules.md                            BDD+TDD: normative case register
+      recurrences.md                      the complaints and couplings that return
+      testing.md                          TDD: gates, fixtures, device checks
+      tasks.md                            open work and accepted gaps
+      decisions/                          append-only ADRs
+        README.md
+        0001-...md
+    meta_settings/                        Metadata-driven settings page
+      README.md                           what the reader sees; scope; code map
+      spec.md                             SDD: requirements (EARS)
+      design.md                           SDD: mechanism, data model, invariants
+      rules.md                            BDD+TDD: normative case register
+      recurrences.md                      the complaints and couplings that return
+      testing.md                          TDD: gates, fixtures, device checks
+      tasks.md                            open work and accepted gaps
+      decisions/                          append-only ADRs
+        README.md
+        0001-...md ... 0004-...md
 ```
 
 ## What each document owns
@@ -136,8 +180,12 @@ Every row in `rules.md` names how it is held:
 | `-:<reason>` | deliberately not held by an executable test; the reason is the whole point |
 
 `scripts/check-bg-rules.ps1`, `scripts/check-fake-cut-rules.ps1`,
+`scripts/check-gesture-regions-rules.ps1`,
 `scripts/check-gravity_orientation-rules.ps1`,
+`scripts/check-meta-settings-rules.ps1`,
 `scripts/check-scenario-playback-rules.ps1`, `scripts/check-speed-rules.ps1`,
+`scripts/check-tag-source-rules.ps1`,
+`scripts/check-title-overlay-rules.ps1`,
 `scripts/check-vm-rules.ps1`, `scripts/check-video_transform-rules.ps1` and
 `scripts/check-window-rules.ps1` resolve every `F:` token, every `D:` token and
 every `decisions/` link for their feature. They do not read git history.
@@ -170,11 +218,15 @@ shows apparent churn that never happened. Read the development branch only.
 
 | Feature | Status | Entry |
 | --- | --- | --- |
-| Background playback (Sub Audio, 副音) | shipped (v2.1.0) | `features/background-playback/README.md` |
+| Background playback (Sub Audio, 副音) | shipped (v2.1.0; v2.1.4 adds source sets, layouts and projection) | `features/background-playback/README.md` |
 | Virtual Cut (虚拟剪播) | shipped (v2.1.0; joins a merge in v2.1.2) | `features/fake_cut/README.md` |
 | Virtual Media (virtual merge) | shipped (v2.1.0; cut plans join in v2.1.2) | `features/virtual_media/README.md` |
-| Picture adjustment (video transform) | shipped (v2.1.2) | `features/video_transform/README.md` |
+| Picture adjustment (video transform) | shipped (v2.1.2; scope + Alt+V in v2.1.4) | `features/video_transform/README.md` |
 | Gravity orientation (跟随重力自动摆正) | shipped (v2.1.3) | `features/gravity_orientation/README.md` |
 | Desktop playlist dock (window) | shipped (v2.1.1) | `features/window/README.md` |
 | Speed (playback rate) | shipped (v2.1.3) | `features/speed/README.md` |
-| Playback Scenario queue order | shipped (v2.1.3) | `features/scenario_playback/README.md` |
+| Playback Scenario queue order | shipped (v2.1.3; shared instance surfaces in v2.1.4) | `features/scenario_playback/README.md` |
+| Gesture regions (single-tap guard) | shipped (v2.1.4) | `features/gesture-regions/README.md` |
+| Tag source (pinned tag lib + scenario source) | shipped (v2.1.4) | `features/tag_source/README.md` |
+| Title overlay (control bar + brief hover titles) | shipped (v2.1.4) | `features/title_overlay/README.md` |
+| Metadata settings page (two-level index + search) | shipped (v2.1.4) | `features/meta_settings/README.md` |

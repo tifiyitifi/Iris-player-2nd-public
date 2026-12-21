@@ -457,16 +457,21 @@ class ControlsOverlay extends HookWidget {
             child: GestureDetector(
               onTap: handlePanelTap,
               child: DragArea(
-                child: TitleArea(
-                  title: title,
-                  queueLabel: queueLabel,
-                  tagSuffix: tagSuffix,
-                  bgTitleSuffix: bgTitleSuffix,
-                  bgTitleNoMedia: bgTitleNoMedia,
-                  color: contentColor,
-                  overlayColor: overlayColor,
-                  saveProgress: () => saveProgress(),
-                  config: controlsTitleConfig,
+                // Pointer-only chrome: a focused title-bar button (close,
+                // minimize, pin) turned the player's Space into that button's
+                // own action. See PlayerFocusShell.
+                child: ExcludeFocus(
+                  child: TitleArea(
+                    title: title,
+                    queueLabel: queueLabel,
+                    tagSuffix: tagSuffix,
+                    bgTitleSuffix: bgTitleSuffix,
+                    bgTitleNoMedia: bgTitleNoMedia,
+                    color: contentColor,
+                    overlayColor: overlayColor,
+                    saveProgress: () => saveProgress(),
+                    config: controlsTitleConfig,
+                  ),
                 ),
               ),
             ),
@@ -516,19 +521,26 @@ class ControlsOverlay extends HookWidget {
                                     overlayColor: overlayColor,
                                     showControl: showControl,
                                   )
-                                : useLegacy
-                                    ? LegacyControlBar(
-                                        showControl: showControl,
-                                        showControlForHover: showControlForHover,
-                                        color: contentColor,
-                                        overlayColor: overlayColor,
-                                      )
-                                    : ControlBar(
-                                        showControl: showControl,
-                                        showControlForHover: showControlForHover,
-                                        color: contentColor,
-                                        overlayColor: overlayColor,
-                                      ),
+                                // Transport chrome is pointer-only: a focused
+                                // transport button made Space activate it on
+                                // top of the play/pause shortcut ("Space
+                                // stopped instead of pausing"). The align panel
+                                // stays focusable — it is an editor, not chrome.
+                                : ExcludeFocus(
+                                    child: useLegacy
+                                        ? LegacyControlBar(
+                                            showControl: showControl,
+                                            showControlForHover: showControlForHover,
+                                            color: contentColor,
+                                            overlayColor: overlayColor,
+                                          )
+                                        : ControlBar(
+                                            showControl: showControl,
+                                            showControlForHover: showControlForHover,
+                                            color: contentColor,
+                                            overlayColor: overlayColor,
+                                          ),
+                                  ),
                           ),
                         ),
                       ),

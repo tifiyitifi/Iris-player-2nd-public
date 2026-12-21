@@ -25,6 +25,16 @@ abstract class ScenarioSource with _$ScenarioSource {
     @Default(false) bool recursive,
     @Default(ScenarioSourceKind.folder) ScenarioSourceKind sourceKind,
 
+    /// Tag identity for [ScenarioSourceKind.tagMembers] (local autoincrement).
+    int? tagId,
+
+    /// Stable cross-import tag identity. Scenario sources reference this, not
+    /// [tagId], so an export/import on another database still resolves.
+    String? tagUuid,
+
+    /// Display name for the source manager / queue (not persisted).
+    @JsonKey(includeFromJson: false, includeToJson: false) String? tagName,
+
     /// Insertion timeline within the scenario (A4): max+1, never reused.
     @Default(0) int sortOrder,
 

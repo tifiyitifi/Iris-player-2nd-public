@@ -4,6 +4,7 @@ enum BrowserOpenMode {
   storageFiles,
   mock,
   libContent,
+  tagLibContent,
   scenario,
 
   /// The independent media search page (media-library entry, F-001).

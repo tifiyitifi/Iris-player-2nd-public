@@ -4,19 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:iris/features/app_identity/store/use_app_identity_store.dart';
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/services/background_scenario_pool.dart';
-import 'package:iris/features/background_playback/services/background_tag_pool.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
-import 'package:iris/features/background_playback/view/browser/paged_background_media_data_source.dart';
+import 'package:iris/features/background_playback/view/browser/background_queue_binding.dart';
 import 'package:iris/features/media_library/model/media_lib/media_node.dart';
-import 'package:iris/features/media_library/model/enum/basic_enum.dart' show SortDirection;
 import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
-import 'package:iris/features/tag_play/model/domain/tag_play_view_state.dart';
-import 'package:iris/features/tag_play/model/enum/tag_play_sort_field.dart';
+import 'package:iris/features/scenario_playback/view/queue/paged_scenario_media_data_source.dart';
 import 'package:iris/features/tag_play/model/enum/tag_system_kind.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/models/db/db_module.dart';
+import 'package:iris/models/file.dart';
 import 'package:iris/models/store/app_state.dart' show Repeat;
 import 'package:iris/store/use_app_store.dart';
 import 'package:iris/store/use_play_queue_store.dart';
@@ -77,15 +77,8 @@ void main() {
         .firstWhere(
             (t) => t.systemKind == TagSystemKind.backgroundVoiceCandidate)
         .id;
-    // Deterministic order for the window math: the 副音 view sorts by the
-    // reserved tag's own view state (name asc here).
-    await DbModule.tagPlayRepo.saveState(TagPlayViewState(
-      tagId: tagId,
-      sortField: TagPlaySortField.name,
-      sortDirection: SortDirection.asc,
-    ));
     // Membership order (addedAt desc) is deliberately the REVERSE of the name
-    // asc view order, so the raw membership index and the resolved stream
+    // asc resolved order, so the raw membership index and the resolved stream
     // position can never be confused (the H1 regression guard).
     for (var i = 0; i < names.length; i++) {
       await DbModule.tagPlayRepo.addMember(
@@ -95,6 +88,10 @@ void main() {
         at: DateTime.utc(2026, 1, 1).add(Duration(seconds: i)),
       );
     }
+    // Explicit sync event: the queue resolve itself never writes sources
+    // (ADR 0042).
+    await ensureBackgroundPlaybackWorkspace();
+    await syncBackgroundWorkspaceSources();
   });
 
   tearDownAll(() async {
@@ -351,14 +348,17 @@ void main() {
 
   test('every candidate virtualIndex is its position in the resolved stream',
       () async {
-    final all = await resolveBackgroundCandidates(scenarioId: 'bg');
-    expect(all.length, count);
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(shuffle: false));
+    final page =
+        await BackgroundScenarioPool.shared.resolvePage(0, count);
+    expect(page.totalItems, count);
     // The view is name asc while the membership order is the reverse, so a raw
     // membership index would fail this for every row but the middle.
-    for (var i = 0; i < all.length; i++) {
-      expect(all[i].virtualIndex, i,
+    for (var i = 0; i < page.items.length; i++) {
+      expect(page.items[i].virtualIndex, i,
           reason: 'virtualIndex must index the resolved stream, not membership');
-      expect(all[i].media.name, names[i]);
+      expect(page.items[i].media.name, names[i]);
     }
   });
 
@@ -369,13 +369,14 @@ void main() {
     final w = await BackgroundScenarioPool.shared.window();
     await bg.enableWithQueue(w.files, window: w);
 
-    final all = await resolveBackgroundCandidates(scenarioId: 'bg');
+    final page = await BackgroundScenarioPool.shared.resolvePage(0, 100);
     const target = 7;
+    final item = page.items[target];
     final outcome = await bg.jumpToOccurrence(
-      virtualIndex: all[target].virtualIndex,
+      virtualIndex: item.virtualIndex,
       mediaKey: canonicalKey(
-        all[target].occurrenceId.storageId,
-        all[target].occurrenceId.path,
+        item.occurrenceId.storageId,
+        item.occurrenceId.path,
       ),
       userInitiated: true,
     );
@@ -383,11 +384,13 @@ void main() {
     expect(bg.currentFile!.name, names[target]);
   });
 
-  test('window(aroundKey:) follows the item across an order change', () async {
+  test('window(aroundFile:) follows the item across an order change', () async {
     // The order changed under a numeric anchor: after a shuffle toggle the
     // playing file's OLD index points at unrelated content, so the page must be
-    // centred on its KEY instead (regression: >1 page + shuffle dropped the
+    // centred on its IDENTITY instead (regression: >1 page + shuffle dropped the
     // playing file and fell back to the page head).
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(shuffle: false));
     final remembered = await ensureBackgroundPlaybackWorkspace();
     await usePlaybackScenarioStore().setCurrentItemFor(
       remembered.id,
@@ -396,21 +399,32 @@ void main() {
         path: canonicalOccurrencePath(['Anime', names[0]].join('/')),
         occurrenceIndex: 0,
       ),
+      virtualPos: 0,
     );
 
     final last = count - 1;
-    // The numeric anchor points at page 0 while the key now lives on page 1.
+    FileItem fileAt(int i) => FileItem(
+          storageId: 's1',
+          path: ['Anime', names[i]],
+          name: names[i],
+          uri: 'file:///Anime/${names[i]}',
+        );
+    // The numeric anchor points at page 0 while the file now lives on page 1.
     final w = await BackgroundScenarioPool.shared.window(
       around: 0,
-      aroundKey: keyOf(names[last]),
+      aroundFile: fileAt(last),
     );
-    expect(w.start, 400, reason: 'the KEY wins over a stale numeric anchor');
+    expect(w.start, 400, reason: 'the FILE wins over a stale numeric anchor');
     expect(w.files.first.name, names[400]);
 
-    // An unresolvable key falls back to the numeric anchor (and then focus).
+    // An unresolvable file falls back to the numeric anchor.
     final fallback = await BackgroundScenarioPool.shared.window(
       around: last,
-      aroundKey: 's1:no/such/file.mp4',
+      aroundFile: FileItem(
+          storageId: 's1',
+          path: ['Anime', 'no-such.mp4'],
+          name: 'no-such.mp4',
+          uri: 'file:///Anime/no-such.mp4'),
     );
     expect(fallback.start, 400);
   });
@@ -431,37 +445,17 @@ void main() {
     expect(bg.state.queueWindowStart, 400);
     expect(bg.currentFile!.name, names[last]);
 
-    // Deterministic order flip: mark the run shuffled (so the next toggle turns
-    // it OFF, keeping the sort) and reverse the tag view's order underneath it.
-    // In the reversed order names[last] sits at global 0, while the stale
-    // numeric anchor (400 + 49) still points at page 1 — and page 1 no longer
-    // holds it. The old code dropped to the page head (names[49]).
-    bg.set(bg.state.copyWith(shuffle: true));
-    final tags = await DbModule.tagPlayRepo.ensureReservedTags();
-    final tagId = tags
-        .firstWhere(
-            (t) => t.systemKind == TagSystemKind.backgroundVoiceCandidate)
-        .id;
-    await DbModule.tagPlayRepo.saveState(TagPlayViewState(
-      tagId: tagId,
-      sortField: TagPlaySortField.name,
-      sortDirection: SortDirection.desc,
-    ));
-
+    // A real order change (shuffle on with a fresh seed) must keep the playing
+    // file: the reload anchors on its IDENTITY, never on the stale numeric
+    // index taken in the old order.
     await bg.toggleShuffle();
 
-    expect(bg.state.shuffle, isFalse);
-    expect(bg.state.queueWindowStart, 0);
-    expect(bg.state.currentIndex, 0);
+    expect(bg.state.shuffle, isTrue);
     expect(bg.currentFile!.name, names[last],
         reason: 'the playing file survives the order change');
 
-    // Restore the shared view state for the other tests in this file.
-    await DbModule.tagPlayRepo.saveState(TagPlayViewState(
-      tagId: tagId,
-      sortField: TagPlaySortField.name,
-      sortDirection: SortDirection.asc,
-    ));
+    // Restore the unshuffled default for the other tests in this file.
+    await bg.toggleShuffle();
   });
 
   test('resolveCurrentItemIndex is a GLOBAL position, not a page row',
@@ -479,7 +473,11 @@ void main() {
     );
     expect(bg.currentFile!.name, names[last]);
 
-    final ds = PagedBackgroundMediaDataSource(scenarioId: 'bg');
+    final ds = PagedScenarioMediaDataSource(
+      scenarioId: 'bg',
+      target: ScenarioSurfaceTarget.background,
+      binding: BackgroundQueueBinding(scenarioId: 'bg'),
+    );
     addTearDown(ds.dispose);
     await ds.fetchPage(0, ds.pageSize);
     expect(ds.currentPage, 0);
@@ -504,7 +502,11 @@ void main() {
       userInitiated: true,
     );
 
-    final ds = PagedBackgroundMediaDataSource(scenarioId: 'bg');
+    final ds = PagedScenarioMediaDataSource(
+      scenarioId: 'bg',
+      target: ScenarioSurfaceTarget.background,
+      binding: BackgroundQueueBinding(scenarioId: 'bg'),
+    );
     addTearDown(ds.dispose);
     // Twice: the constructor's unawaited page-0 fetch may still be in flight.
     await ds.fetchPage(1, ds.pageSize);
@@ -513,5 +515,64 @@ void main() {
 
     final index = await ds.resolveCurrentItemIndex();
     expect(index, target);
+  });
+
+  test('the shuffle is the 副音 scenario order', () async {    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(shuffle: false));
+    final w = await BackgroundScenarioPool.shared.window();
+    await bg.enableWithQueue(w.files, window: w);
+
+    final scenario = await ensureBackgroundPlaybackWorkspace();
+    final repo = DbModule.scenarioRepo;
+    final before = await repo.getScenario(scenario.id);
+
+    await bg.toggleShuffle();
+
+    final after = await repo.getScenario(scenario.id);
+    final stateAfter = await usePlaybackScenarioStore().getState(scenario.id);
+    expect(after!.order, PlaybackOrder.shuffled,
+        reason: 'the order lives on the scenario (ADR 0033)');
+    expect(stateAfter?.shuffleSeed, isNotNull);
+    expect(bg.state.shuffle, isTrue, reason: 'the mirror follows the scenario');
+
+    // Toggling back writes sequential and KEEPS the seed.
+    await bg.toggleShuffle();
+    final restored = await repo.getScenario(scenario.id);
+    expect(restored!.order, PlaybackOrder.sequential);
+    expect(bg.state.shuffle, isFalse);
+
+    // Restore repeat for the rest of the suite.
+    final bgRepeatBefore = bg.state.bgRepeat;
+    await bg.cycleBgRepeat();
+    final afterRepeat = await repo.getScenario(scenario.id);
+    expect(afterRepeat!.repeatMode, isNot(before!.repeatMode));
+    await usePlaybackScenarioStore().setRepeatFor(scenario.id, before.repeatMode);
+    bg.set(bg.state.copyWith(bgRepeat: bgRepeatBefore));
+  });
+
+  test('a duplicated file is told apart by its queue position', () async {
+    final bg = useBackgroundPlaybackStore();
+    bg.set(bg.state.copyWith(shuffle: false));
+    final w = await BackgroundScenarioPool.shared.window();
+    final f = w.files.first;
+    await bg.enableWithQueue(<FileItem>[f, f], window: w);
+    bg.set(bg.state.copyWith(currentIndex: 1));
+
+    final binding = BackgroundQueueBinding(scenarioId: 'bg');
+    addTearDown(binding.dispose);
+    final key = backgroundMediaKey(f);
+    final ds = PagedScenarioMediaDataSource(
+      scenarioId: 'bg',
+      target: ScenarioSurfaceTarget.background,
+      binding: binding,
+    );
+    addTearDown(ds.dispose);
+    await ds.fetchPage(0, ds.pageSize);
+    final firstCopy = ds.items.firstWhere((e) => e.mediaKey == key);
+
+    expect(binding.rowOwnsCurrent(firstCopy, key), isFalse,
+        reason: 'the runtime is on the SECOND copy of the file');
+    expect(await binding.currentGlobalIndex(), 1,
+        reason: 'the window slot, not the pool\'s first match');
   });
 }

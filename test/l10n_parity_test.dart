@@ -35,9 +35,9 @@ void main() {
       expect(missing, isEmpty, reason: 'zh missing: ${missing.join(', ')}');
     });
 
-    test('no NEW camelCase keys (legacy confirmUpdate/releasePage frozen)', () {
+    test('no NEW camelCase keys (legacy releasePage frozen)', () {
       final en = loadArb('app_en.arb');
-      const frozen = {'confirmUpdate', 'releasePage'};
+      const frozen = {'releasePage'};
       final bad = keys(en)
           .where((k) => !frozen.contains(k) && RegExp(r'[A-Z]').hasMatch(k))
           .toList();

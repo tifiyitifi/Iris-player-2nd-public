@@ -60,6 +60,42 @@ void main() {
       expect(await r.tagById(created.id), isNull);
     });
 
+    test('a stale update never rolls back the membership revision or uuid',
+        () async {
+      final r = buildRepo();
+      final captured = await r.createTag(name: 'before');
+      await r.addMember(
+        tagId: captured.id,
+        storageId: 's1',
+        pathSegments: ['a.mp4'],
+      );
+      final bumped = await r.tagById(captured.id);
+      expect(bumped!.membershipRevision,
+          greaterThan(captured.membershipRevision));
+
+      // The dialog saved a snapshot taken BEFORE the member was added.
+      await r.updateTag(captured.copyWith(name: 'after'));
+
+      final after = await r.tagById(captured.id);
+      expect(after!.name, 'after');
+      expect(after.membershipRevision, bumped.membershipRevision,
+          reason: 'the monotonic counter only moves forward');
+      expect(after.uuid, bumped.uuid);
+    });
+
+    test('only an explicit adopt may change the uuid', () async {
+      final r = buildRepo();
+      final tag = await r.createTag(name: 'uuid-owner');
+      final stale = tag.copyWith(uuid: 'stale-uuid');
+
+      await r.updateTag(stale);
+      expect((await r.tagById(tag.id))!.uuid, tag.uuid,
+          reason: 'an ordinary edit keeps the stored identity');
+
+      await r.updateTag(stale, adoptUuid: true);
+      expect((await r.tagById(tag.id))!.uuid, 'stale-uuid');
+    });
+
     test('membership add/remove + canonical path normalization', () async {
       final r = buildRepo();
       final tag = await r.createTag(name: '喜欢');

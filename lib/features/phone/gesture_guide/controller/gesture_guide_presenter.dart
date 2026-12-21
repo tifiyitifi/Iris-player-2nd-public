@@ -8,10 +8,24 @@ class GuideRegionEntry {
   final Rect normalizedRect;
   final GestureAction action;
 
+  /// Double-tap only: the region's "ignore single taps after a double tap"
+  /// configuration, kept so the guide can advertise the active lock. The view
+  /// checks [hasActiveTapGuard] before drawing anything.
+  final bool suppressSingleTapAfterDoubleTap;
+  final int suppressSingleTapSeconds;
+
   const GuideRegionEntry({
     required this.normalizedRect,
     required this.action,
+    this.suppressSingleTapAfterDoubleTap = false,
+    this.suppressSingleTapSeconds = kDefaultTapGuardSeconds,
   });
+
+  /// Mirrors [hasActiveTapGuard] over the copied fields.
+  bool get hasTapGuard =>
+      action.type != GestureActionType.none &&
+      suppressSingleTapAfterDoubleTap &&
+      suppressSingleTapSeconds > 0;
 }
 
 /// A guide page: all regions belonging to one [GestureIntent].
@@ -67,6 +81,9 @@ List<GuideSection> buildGuideSections(
           GuideRegionEntry(
             normalizedRect: r.normalizedRect,
             action: r.action,
+            suppressSingleTapAfterDoubleTap:
+                r.suppressSingleTapAfterDoubleTap,
+            suppressSingleTapSeconds: r.suppressSingleTapSeconds,
           ),
       ],
     ));

@@ -46,7 +46,11 @@ import 'package:iris/models/store/gesture/gesture_region_layout.dart';
 import 'package:iris/store/use_player_ui_store.dart';
 import 'package:iris/models/store/gesture_region.dart';
 import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_editor_models.dart'
-    show dropNonGridLayouts, tapLayoutHasToggle;
+    show
+        dropNonGridLayouts,
+        migrateSidePanPartitions,
+        migrateTapGuardDefaults,
+        tapLayoutHasToggle;
 import 'package:iris/models/store/title_overlay_config.dart';
 import 'package:iris/models/store/video_display_mode.dart';
 import 'package:iris/models/store/window_fit_mode.dart';
@@ -1062,7 +1066,12 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
   }
 
   Future<void> updateMinimalTitleConfig(TitleOverlayConfig config) async {
-    set(state.copyWith(minimalTitleConfig: config));
+    // An explicit save is the user's choice: flip the one-time marker so a
+    // config that happens to equal the old default is never migrated again.
+    set(state.copyWith(
+      minimalTitleConfig: config,
+      minimalTitleMigrated: true,
+    ));
     await _persist(state);
   }
 
@@ -1384,9 +1393,13 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
           if (fromDb != null) {
             final normalized = _normalizeLoaded(fromDb);
             final withAux = await applyAuxDomains(normalized);
-            // Adopt the loaded state as the diff baseline: rows already in the
-            // DB are authoritative, so only genuinely new changes get written.
-            _lastPersistedRows = StateBridge.encodeRows(withAux);
+            // The baseline is what the DB actually holds, NOT the normalized
+            // state: `_normalizeLoaded` runs one-time migrations, and adopting
+            // their marker fields as "already stored" meant they were never
+            // written (the next launch re-ran the migration and undid the
+            // user's choice). A later mutation diffs against this baseline and
+            // persists the migrated values together with their markers.
+            var baseline = StateBridge.encodeRows(fromDb);
             // Portable fresh install: seed autoResize true when no explicit row/blob.
             if (isDesktop &&
                 AppPaths.isPortable &&
@@ -1401,12 +1414,15 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
                 if (autoResizeRow != null) {
                   await MetaSettingsModule.repo
                       .saveRawValue('app.autoResize', autoResizeRow);
+                  // Only the row that really landed joins the baseline.
+                  baseline = {...baseline, 'app.autoResize': autoResizeRow};
                 }
                 await save(seeded);
               } catch (_) {}
-              _lastPersistedRows = StateBridge.encodeRows(seeded);
+              _lastPersistedRows = baseline;
               return seeded;
             }
+            _lastPersistedRows = baseline;
             return withAux;
           }
           areaKeyLog.w('Meta settings rows unusable, falling back to blob');
@@ -2918,8 +2934,41 @@ class AppStore extends PersistentStore<AppState> implements SettingsEngineHost {
     gestureAreaKeyLog
         .i('Normalized layout keys: ${normalizedProfiles.keys.toList()}');
 
+    // One-time defaults: seek cells inherit the single-tap guard, the
+    // previously shipped ten-minute window is corrected to the current
+    // default, and the side profiles' old dead-zone partition is merged into
+    // the nearest function. Markers are persisted with the next state write
+    // (every mutation and dispose), so later user choices are never
+    // overridden by a re-run.
+    final tapGuard = migrateTapGuardDefaults(
+      profiles: normalizedProfiles,
+      alreadyMigrated: normalized.gestureTapGuardMigrated,
+      windowMigrated: normalized.gestureTapGuardWindowMigrated,
+    );
+    final sidePan = migrateSidePanPartitions(
+      profiles: tapGuard.profiles,
+      alreadyMigrated: normalized.gestureSidePanMigrated,
+    );
+    gestureAreaKeyLog.i('Tap guard migrated: ${tapGuard.migrated}, '
+        'window migrated: ${tapGuard.windowMigrated}, '
+        'side pan migrated: ${sidePan.migrated}');
+
+    // One-time: the minimal overlay hides the media name by default now. A
+    // stored config still matching the old default's visibility flags is
+    // migrated (font size kept); a customized one survives. The marker makes
+    // it final, so re-creating the old default later is never overridden.
+    final minimalTitle = migrateMinimalTitleConfig(
+      config: normalized.minimalTitleConfig,
+      alreadyMigrated: normalized.minimalTitleMigrated,
+    );
+
     return normalized.copyWith(
-      gestureLayoutProfiles: normalizedProfiles,
+      gestureLayoutProfiles: sidePan.profiles,
+      gestureTapGuardMigrated: tapGuard.migrated,
+      gestureTapGuardWindowMigrated: tapGuard.windowMigrated,
+      gestureSidePanMigrated: sidePan.migrated,
+      minimalTitleConfig: minimalTitle.config,
+      minimalTitleMigrated: minimalTitle.migrated,
     );
   }
 

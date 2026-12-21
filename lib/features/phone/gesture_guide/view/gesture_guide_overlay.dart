@@ -14,6 +14,7 @@ import 'package:iris/pages/player/overlays/gesture_region_editor/gesture_setting
 import 'package:iris/widgets/dialogs/show_reset_gesture_layout_dialog.dart';
 import 'package:iris/store/use_app_store.dart';
 import 'package:iris/store/use_player_ui_store.dart';
+import 'package:iris/utils/format_duration_human.dart';
 import 'package:iris/utils/get_localizations.dart';
 import 'package:iris/utils/platform.dart';
 
@@ -286,6 +287,9 @@ class GestureGuideOverlay extends HookWidget {
                 GuideRegionEntry(
                   normalizedRect: region.normalizedRect,
                   action: region.action,
+                  suppressSingleTapAfterDoubleTap:
+                      region.suppressSingleTapAfterDoubleTap,
+                  suppressSingleTapSeconds: region.suppressSingleTapSeconds,
                 ),
             ]
           : section.regions;
@@ -298,6 +302,8 @@ class GestureGuideOverlay extends HookWidget {
               entry: entries[i],
               color: _kRegionPalette[i % _kRegionPalette.length],
               size: size,
+              showTapGuard: section.intent == GestureIntent.doubleTap &&
+                  entries[i].hasTapGuard,
             ),
           // Top layer: text labels rendered independently above partitions/icons without squeezing
           for (var i = 0; i < entries.length; i++)
@@ -306,7 +312,20 @@ class GestureGuideOverlay extends HookWidget {
               entry: entries[i],
               color: _kRegionPalette[i % _kRegionPalette.length],
               size: size,
+              showTapGuard: section.intent == GestureIntent.doubleTap &&
+                  entries[i].hasTapGuard,
             ),
+          // Double-tap lock note: kept on the opposite edge from the action
+          // label so it never covers the icon or the action text.
+          for (var i = 0; i < entries.length; i++)
+            if (section.intent == GestureIntent.doubleTap &&
+                entries[i].hasTapGuard)
+              _regionTapGuardText(
+                context,
+                entry: entries[i],
+                color: _kRegionPalette[i % _kRegionPalette.length],
+                size: size,
+              ),
           if (editing)
             for (var i = 0; i < editLines.length; i++)
               _GuideLineHandle(
@@ -322,14 +341,21 @@ class GestureGuideOverlay extends HookWidget {
   }
 
   /// Bottom layer: partition boundary background/border + icon only.
+  ///
+  /// A guard note needs the top edge for its own label. When the cell is too
+  /// short to keep both labels AND the icon clear of each other, the icon is
+  /// dropped for that cell — the action label still identifies the region.
   Widget _regionBoxBase(
     BuildContext context, {
     required GuideRegionEntry entry,
     required Color color,
     required Size size,
+    required bool showTapGuard,
   }) {
     final d = describeAction(entry.action, getLocalizations(context));
     final effectiveColor = d.active ? color : Colors.white24;
+    final rectHeight = entry.normalizedRect.height * size.height;
+    final bool showIcon = !showTapGuard || rectHeight >= 100;
     return Positioned.fromRect(
       rect: Rect.fromLTWH(
         entry.normalizedRect.left * size.width,
@@ -343,7 +369,9 @@ class GestureGuideOverlay extends HookWidget {
           border: Border.all(color: effectiveColor.withValues(alpha: 0.5)),
         ),
         child: Center(
-          child: Icon(d.icon, size: 36, color: effectiveColor),
+          child: showIcon
+              ? Icon(d.icon, size: 36, color: effectiveColor)
+              : const SizedBox.shrink(),
         ),
       ),
     );
@@ -351,11 +379,14 @@ class GestureGuideOverlay extends HookWidget {
 
   /// Top layer: text label positioned cleanly below the icon when space permits,
   /// or above the icon if vertical height is too small, never directly colliding over the icon.
+  /// A guard cell always keeps its action label at the bottom; the guard note
+  /// owns the top edge.
   Widget _regionBoxText(
     BuildContext context, {
     required GuideRegionEntry entry,
     required Color color,
     required Size size,
+    required bool showTapGuard,
   }) {
     final d = describeAction(entry.action, getLocalizations(context));
     final rectHeight = entry.normalizedRect.height * size.height;
@@ -375,15 +406,17 @@ class GestureGuideOverlay extends HookWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Align(
-            alignment: isCompact ? Alignment.topCenter : Alignment.bottomCenter,
+            alignment: showTapGuard
+                ? Alignment.bottomCenter
+                : (isCompact ? Alignment.topCenter : Alignment.bottomCenter),
             child: Text(
               d.label,
               textAlign: TextAlign.center,
-              maxLines: 2,
+              maxLines: showTapGuard ? 1 : 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: d.active ? Colors.white : Colors.white38,
-                fontSize: 10,
+                fontSize: showTapGuard ? 9 : 10,
                 fontWeight: FontWeight.w500,
                 shadows: const [
                   Shadow(
@@ -392,6 +425,64 @@ class GestureGuideOverlay extends HookWidget {
                     offset: Offset(0, 1),
                   ),
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The "double tap locks single taps for N" note. Always on the top edge so
+  /// it cannot collide with the bottom action label or the centred icon.
+  Widget _regionTapGuardText(
+    BuildContext context, {
+    required GuideRegionEntry entry,
+    required Color color,
+    required Size size,
+  }) {
+    final t = getLocalizations(context);
+    return Positioned.fromRect(
+      rect: Rect.fromLTWH(
+        entry.normalizedRect.left * size.width,
+        entry.normalizedRect.top * size.height,
+        entry.normalizedRect.width * size.width,
+        entry.normalizedRect.height * size.height,
+      ),
+      child: IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black54,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: color.withValues(alpha: 0.6)),
+              ),
+              child: Text(
+                t.guide_tap_guard_label(
+                  formatDurationHuman(
+                    Duration(seconds: entry.suppressSingleTapSeconds),
+                    t,
+                  ),
+                ),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.amberAccent,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w500,
+                  shadows: [
+                    Shadow(
+                      blurRadius: 4,
+                      color: Colors.black87,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

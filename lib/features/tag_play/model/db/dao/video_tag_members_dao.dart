@@ -240,6 +240,18 @@ class VideoTagMembersDao extends DatabaseAccessor<AppDatabase>
         .go();
   }
 
+  /// Every storage that currently has at least one member of [tagId].
+  ///
+  /// A scenario tag source spans storages; the resolver expands it into one
+  /// per-storage segment, so it needs the distinct set without loading rows.
+  Future<List<String>> distinctStorageIds(int tagId) async {
+    final rows = await customSelect(
+      'SELECT DISTINCT storage_id FROM video_tag_members WHERE tag_id = ?',
+      variables: [Variable.withInt(tagId)],
+    ).get();
+    return [for (final row in rows) row.read<String>('storage_id')];
+  }
+
   /// Deletes every member of [tagId] added before [cutoff]. Returns removed
   /// row count. This is the retention sweep's inner step (per-tag cutoff).
   Future<int> deleteExpiredOfTag(int tagId, DateTime cutoff) {

@@ -41,9 +41,10 @@ abstract final class BackgroundPlaybackActions {
   /// (the reserved 「副音备选」tag).
   static Future<BgQueueWindow> resolveCandidateWindow({
     int? around,
-    String? aroundKey,
+    FileItem? aroundFile,
   }) =>
-      BackgroundScenarioPool.shared.window(around: around, aroundKey: aroundKey);
+      BackgroundScenarioPool.shared
+          .window(around: around, aroundFile: aroundFile);
 
   /// Candidates that can be handed to a queue AND played right now, or null
   /// when nothing qualifies.
@@ -55,9 +56,10 @@ abstract final class BackgroundPlaybackActions {
   /// filtered.
   static Future<BgQueueWindow?> resolveCandidates({
     int? around,
-    String? aroundKey,
+    FileItem? aroundFile,
   }) async {
-    final window = await resolveCandidateWindow(around: around, aroundKey: aroundKey);
+    final window =
+        await resolveCandidateWindow(around: around, aroundFile: aroundFile);
     if (window.files.isEmpty) return null;
     if (!hasPlayableCandidate(window.files)) return null;
     return window;
@@ -363,6 +365,9 @@ abstract final class BackgroundPlaybackActions {
     final store = useBackgroundPlaybackStore();
     await store.disable();
     await store.setKeepWarmPlayer(false);
+    // The engine stays resident for the session by default, so turning the
+    // preference off is not enough: publish the explicit release.
+    await store.releaseEngine();
   }
 
   /// 副音-menu "重新开启副音支持": rebuild the warm engine WITHOUT playing
@@ -487,7 +492,7 @@ abstract final class BackgroundPlaybackActions {
       await showMessageDialog(
         navigator,
         title: t.menu_background_playback,
-        message: t.bg_src_refresh_idle_body,
+        message: t.bg_source_refresh_idle_body,
         type: MessageDialogType.info,
       );
       return;
@@ -517,19 +522,18 @@ abstract final class BackgroundPlaybackActions {
     // read `currentLeftPool`, which pauses the pair and jumps to the remembered
     // entry — 「立即更新」 silently stopped 副音 on a large pool.
     int? around;
-    String? aroundKey;
+    FileItem? aroundFile;
     if (replace) {
       final store = useBackgroundPlaybackStore();
       final int at = store.state.currentIndex;
       if (at >= 0 && at < store.state.queue.length) {
         around = store.state.queueWindowStart + at;
       }
-      final FileItem? current = store.currentFile;
-      aroundKey = current == null ? null : backgroundMediaKey(current);
+      aroundFile = store.currentFile;
     }
     final window = await resolveCandidates(
       around: around,
-      aroundKey: aroundKey,
+      aroundFile: aroundFile,
     );
     if (window == null) {
       await showMessageDialog(

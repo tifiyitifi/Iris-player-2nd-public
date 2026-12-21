@@ -13,8 +13,8 @@ import 'package:flutter/foundation.dart';
 ///
 /// The changed ids are deliberately NOT interpreted here. Whether a given tag
 /// can affect a given consumer is that consumer's own rule knowledge (for 副音
-/// that is the source rules — see `isTagRelevantToBgRules`), so subscribers
-/// drain the batch and judge for themselves.
+/// that is the reserved-tag probe in `BgPoolRevision`), so subscribers drain
+/// the batch and judge for themselves.
 class TagMembershipRevision {
   TagMembershipRevision._();
 

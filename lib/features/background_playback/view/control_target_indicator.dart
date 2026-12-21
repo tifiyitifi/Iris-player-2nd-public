@@ -31,7 +31,7 @@ class BackgroundControlTargetIndicator extends HookWidget {
     // ONE select returning a bool: the previous short-circuit (`select(enabled)
     // && select(target) == …`) skipped the second lookup on some builds, so the
     // dependency was registered inconsistently and the frame could go stale.
-    final active = bg.select(context, (s) => s.bgOwnsControls);
+    final active = bg.select(context, (s) => s.bgUiTarget);
     if (!active) return child;
     // A 2px outline with no glow: it must read as "this bar drives 副音"
     // without painting over the picture or hiding the controls beneath.

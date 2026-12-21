@@ -33,6 +33,14 @@ class Gesture {
   final void Function(TapDownDetails) onTapDown;
   final void Function() onTap;
   final void Function(TapDownDetails) onDoubleTapDown;
+
+  /// Fires only after Flutter CONFIRMS the double tap. The region engine arms
+  /// its single-tap lock here (not on the second press-down), so a cancelled
+  /// second press cannot lock the region.
+  final void Function()? onDoubleTap;
+
+  /// The pending second press turned into something else; drop the lock arming.
+  final void Function()? onDoubleTapCancel;
   final void Function(LongPressStartDetails) onLongPressStart;
   final void Function(LongPressMoveUpdateDetails) onLongPressMoveUpdate;
   final void Function(LongPressEndDetails) onLongPressEnd;
@@ -56,6 +64,8 @@ class Gesture {
     required this.onTapDown,
     required this.onTap,
     required this.onDoubleTapDown,
+    this.onDoubleTap,
+    this.onDoubleTapCancel,
     required this.onLongPressStart,
     required this.onLongPressMoveUpdate,
     required this.onLongPressEnd,

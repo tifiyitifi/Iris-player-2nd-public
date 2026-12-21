@@ -2,6 +2,7 @@ import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/media_library/search/data_source/media_search_data_source.dart';
 import 'package:iris/features/media_library/search/model/search_context.dart';
 import 'package:iris/features/media_library/store/browser_open_mode.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
 import 'package:iris/features/scenario_playback/view/sources/paged_scenario_sources_data_source.dart';
 
@@ -174,15 +175,26 @@ class SearchBrowserStore extends Store<SearchBrowserState> {
   /// Takes the parked session (if any), marking it as resumed so the page
   /// skips the initial `fetchPage(0)`.
   ///
+  /// [target] discards a session parked by the OTHER playback instance: a
+  /// 副音 panel must never resume the foreground's search (its actions and
+  /// queue slot belong to that instance), and vice versa. A discarded session
+  /// is not marked stale — the next open is simply a fresh search.
+  ///
   /// v6-D3: when the parked session's SystemPlaying workspace was overridden
   /// since creation ([MediaSearchDataSource.isStaleByWorkspaceOverride]) the
   /// session is discarded — its cached results no longer reflect the playing
   /// queue. The "was parked" marker is NOT set (the next open is a fresh
   /// search that must run its initial fetch); the stale marker is set instead.
-  MediaSearchDataSource? takeParkedSession() {
+  MediaSearchDataSource? takeParkedSession({
+    ScenarioSurfaceTarget? target,
+  }) {
     final ds = parkedSearchSession;
     parkedSearchSession = null;
     if (ds != null) {
+      if (target != null && ds.target != target) {
+        ds.dispose();
+        return null;
+      }
       if (ds.isStaleByWorkspaceOverride) {
         ds.dispose();
         _parkedSessionWasStale = true;

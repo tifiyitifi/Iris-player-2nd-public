@@ -1,27 +1,29 @@
 import 'package:iris/features/background_playback/engine/background_queue_logic.dart';
 import 'package:iris/features/background_playback/services/background_file_builder.dart';
-import 'package:iris/features/background_playback/services/background_tag_pool.dart';
 import 'package:iris/features/background_playback/services/current_foreground_media_key.dart';
 import 'package:iris/features/media_library/model/media_lib/media_node.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_common.dart';
 import 'package:iris/features/scenario_playback/model/domain/effective_playback_item.dart';
+import 'package:iris/features/scenario_playback/model/domain/playback_occurrence_id.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario_state.dart';
+import 'package:iris/features/scenario_playback/resolver/scenario_resolver.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/models/storages/storage.dart';
 import 'package:iris/utils/path_conv.dart';
 
-/// A WINDOW over the 副音 candidate stream.
+/// A WINDOW over the 副音 queue.
 ///
 /// 副音 never materializes the whole list into its queue: the runtime holds one
-/// page of the reserved tag's view around the position it is playing, plus the
+/// page of its background scenario around the position it is playing, plus the
 /// offset that page starts at ([start]) and the total stream size ([total]) so
 /// step/jump can wrap and slide.
 ///
-/// [focusIndex] / [focusKey] describe the item the window was centred on (or -1
-/// / null when the caller supplied a plain list, or nothing is remembered):
-/// [focusKey] is the remembered item's canonical media key, which is what a
-/// caller feeds into `BackgroundQueueLogic.pickStartIndex` — the offset is only
-/// meaningful against THIS page, the key is not.
+/// [focusIndex] / [focusKey] describe the item the workspace remembered (or -1
+/// / null when nothing is remembered): [focusKey] is the remembered item's
+/// canonical media key, which is what a caller feeds into
+/// `BackgroundQueueLogic.pickStartIndex` — the offset is only meaningful
+/// against THIS page, the key is not.
 class BgQueueWindow {
   const BgQueueWindow({
     required this.files,
@@ -46,13 +48,12 @@ class BgQueueWindow {
       BgQueueWindow(files: files, start: 0, total: files.length);
 }
 
-/// The 副音 candidate pool, resolved from the reserved 「副音备选」tag's VIEW.
+/// The 副音 queue, read as bounded pages of the 副音 workspace's OWN scenario.
 ///
-/// 副音 is a tag play view (the SAME `TagViewResolver` the foreground uses),
-/// pinned to the reserved tag: its candidate list is that tag's active
-/// membership, ordered by the tag's own view state. The per-entry background
-/// workspace scenario no longer carries sources — it is only the per-entry
-/// position/repeat state container (see [BackgroundPlaybackStore]).
+/// 副音 is a second instance of the scenario mechanism (ADR 0025): its
+/// workspace owns sources, sort, shuffle, dedup and excludes, and this pool
+/// reads them through the SAME `resolvePageFor` the foreground queue uses. No
+/// tag-view shortcut is left.
 ///
 /// [pool] is unguarded (the foreground's own file is a legitimate member — the
 /// 「音库」gesture tags the file you are watching for the NEXT foreground);
@@ -60,99 +61,120 @@ class BgQueueWindow {
 class BackgroundScenarioPool {
   BackgroundScenarioPool();
 
-  /// Window size: one page of the candidate stream. The tag view is resolved in
-  /// one pass, so this is the part the runtime holds.
+  /// Window size: one page of the resolved scenario. This is the part the
+  /// runtime holds.
   static const int defaultCap = 400;
 
   static BackgroundScenarioPool? _shared;
   static BackgroundScenarioPool get shared =>
       _shared ??= BackgroundScenarioPool();
 
-  /// The window of the candidate stream, centred on the item identified by
-  /// [aroundKey] (a canonical media key — the playing file, carried across an
-  /// ORDER CHANGE), else on [around] (a GLOBAL scenario index — the runtime
-  /// passes the item it is playing so a reconcile never slides the page away
-  /// from the current file), else on the position the active background
-  /// workspace last recorded. Falls back to the head when none resolves.
+  /// Resolves ONE page of the 副音 workspace's scenario.
   ///
-  /// [aroundKey] exists because a numeric index is only meaningful against the
-  /// order it was taken in: flipping the tag view's order (shuffle) left the
-  /// old index pointing at unrelated content, so a lookup by index centred the
-  /// page on the wrong page and the playing file was lost. The KEY is
-  /// order-independent; [around] remains the fallback for a caller that has no
-  /// key (and is the cheaper lookup).
+  /// The workspace's own definition (sources, sort, order, seed, dedup,
+  /// excludes) drives the read exactly like it drives the foreground queue;
+  /// there is no 副音-specific view override left (ADR 0033).
+  Future<ScenarioResolvePage> resolvePage(int page, int size) async {
+    final bg = await ensureBackgroundPlaybackWorkspace();
+    return _resolvePageOf(bg.id, page, size);
+  }
+
+  static Future<ScenarioResolvePage> _resolvePageOf(
+    String scenarioId,
+    int page,
+    int size,
+  ) {
+    return usePlaybackScenarioStore().resolvePageFor(
+      scenarioId,
+      page: page,
+      pageSize: size,
+    );
+  }
+
+  /// Global queue position of [file] in the 副音 view, or null when it is not
+  /// in it (or the scenario DB is unavailable).
   ///
-  /// [BgQueueWindow.focusKey] still reports the REMEMBERED item, so a caller can
-  /// order its preferences (playing item first, remembered position second)
+  /// Bounded: the derived index answers occurrence → display position without
+  /// walking the stream (the legacy walk is the resolver's own fallback).
+  Future<int?> indexOf(FileItem file) async {
+    final bg = await ensureBackgroundPlaybackWorkspace();
+    return _indexIn(bg.id, file);
+  }
+
+  /// The window of the queue, centred on [aroundFile] (exact identity, used
+  /// after an ORDER CHANGE where a numeric index is stale), else on [around]
+  /// (a GLOBAL scenario index in the current view), else on the position the
+  /// workspace remembered, else the head.
+  ///
+  /// [BgQueueWindow.focusKey] still reports the REMEMBERED item, so a caller
+  /// can order its preferences (playing item first, remembered position second)
   /// without a second resolve.
-  ///
-  /// Only the page is converted to playback files: the STREAM is already a
-  /// materialized list (the tag resolver builds it in one pass), but the
-  /// per-entry `FileItem` conversion — a storage lookup and a playable-URI build
-  /// each — is the expensive half, and a step/jump slide used to pay it for
-  /// every candidate in the library before throwing all but one page away.
   Future<BgQueueWindow> window({
     int size = defaultCap,
     int? around,
-    String? aroundKey,
+    FileItem? aroundFile,
   }) async {
     final bg = await ensureBackgroundPlaybackWorkspace();
-    final items = await resolveBackgroundCandidates(scenarioId: bg.id);
-    final total = items.length;
-    if (total == 0) {
-      return const BgQueueWindow(files: [], start: 0, total: 0);
+    final state = await _stateOf(bg.id);
+    final remembered = state?.currentPlaybackOccurrence;
+    final rememberedKey = remembered == null
+        ? null
+        : canonicalKey(remembered.storageId, remembered.path);
+
+    int? anchor;
+    if (aroundFile != null) anchor = await _indexIn(bg.id, aroundFile);
+    anchor ??= around;
+    if (anchor == null && remembered != null) {
+      anchor = await _locateIn(bg.id, remembered);
     }
-    final rememberedKey = await _rememberedKey(bg.id);
+    anchor ??= state?.currentVirtualPos;
+    if (anchor == null || anchor < 0) anchor = 0;
+
+    var page = anchor ~/ size;
+    var resolved = await _resolvePageOf(bg.id, page, size);
+    // A stale anchor can point past the end: fall back to the last page so the
+    // window is never empty while the queue has items.
+    if (resolved.items.isEmpty && resolved.totalItems > 0 && page > 0) {
+      page = (resolved.totalItems - 1) ~/ size;
+      resolved = await _resolvePageOf(bg.id, page, size);
+    }
     final focus = rememberedKey == null
         ? -1
-        : items.indexWhere((it) {
+        : resolved.items.indexWhere((it) {
             final media = it.media;
             return media is MediaFile &&
                 backgroundItemMediaKey(media) == rememberedKey;
           });
-    // Order-independent anchor: locate the playing item by key BEFORE falling
-    // back to an index (which the caller may have taken in the old order).
-    final keyIndex = (aroundKey == null || aroundKey.isEmpty)
-        ? -1
-        : items.indexWhere((it) {
-            final media = it.media;
-            return media is MediaFile &&
-                backgroundItemMediaKey(media) == aroundKey;
-          });
-    final anchor = keyIndex >= 0 ? keyIndex : (around ?? focus);
-    final start = anchor < 0 || anchor >= total ? 0 : (anchor ~/ size) * size;
-    final end = start + size > total ? total : start + size;
     return BgQueueWindow(
-      files: _filesOf(items.sublist(start, end)),
-      start: start,
-      total: total,
-      focusIndex: focus >= start && focus < end ? focus - start : -1,
-      focusKey: focus < 0 ? null : rememberedKey,
+      files: _filesOf(resolved.items),
+      start: page * size,
+      total: resolved.totalItems,
+      focusIndex: focus,
+      focusKey: rememberedKey,
     );
   }
 
-  /// The window (page) of the candidate stream that CONTAINS the global index
-  /// [index] — the slide target when a step/jump lands outside the window
-  /// currently held by the runtime. Same slice-then-convert rule as [window].
+  /// The window (page) that CONTAINS the global index [index] — the slide
+  /// target when a step/jump lands outside the window currently held by the
+  /// runtime.
   Future<BgQueueWindow> windowAt(int index, {int size = defaultCap}) async {
-    final bg = await ensureBackgroundPlaybackWorkspace();
-    final items = await resolveBackgroundCandidates(scenarioId: bg.id);
-    final total = items.length;
-    final start = index < 0 ? 0 : (index ~/ size) * size;
-    if (start >= total) {
-      return BgQueueWindow(files: const [], start: start, total: total);
+    final page = index < 0 ? 0 : index ~/ size;
+    final resolved = await resolvePage(page, size);
+    final start = page * size;
+    if (start >= resolved.totalItems) {
+      return BgQueueWindow(
+          files: const [], start: start, total: resolved.totalItems);
     }
-    final end = start + size > total ? total : start + size;
     return BgQueueWindow(
-      files: _filesOf(items.sublist(start, end)),
+      files: _filesOf(resolved.items),
       start: start,
-      total: total,
+      total: resolved.totalItems,
     );
   }
 
   /// The active background workspace's resolved head, as playback files.
   ///
-  /// Kept for consumers that only need the file list (the picker, the live tag
+  /// Kept for consumers that only need the file list (the picker, the live
   /// reconcile); the playback runtime uses [window] so it also learns where the
   /// list starts.
   Future<List<FileItem>> pool({int cap = defaultCap}) async =>
@@ -171,17 +193,52 @@ class BackgroundScenarioPool {
     ];
   }
 
-  /// No-op. The candidate stream is re-resolved from the tag view on demand; a
-  /// membership change is announced through `BgPoolRevision`. Kept so
-  /// the refresh/launch call sites keep their explicit "re-resolve" affordance.
+  /// No-op. Pages are resolved on demand from the scenario; a source or
+  /// membership change is announced through the scenario's own revision. Kept
+  /// so the refresh/launch call sites keep their explicit "re-resolve"
+  /// affordance.
   void invalidate() {}
 
-  /// Playback files of a resolved candidate stream SLICE.
+  static Future<ScenarioState?> _stateOf(String scenarioId) async {
+    try {
+      return await usePlaybackScenarioStore().getState(scenarioId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<int?> _indexIn(String scenarioId, FileItem file) =>
+      _locateIn(
+        scenarioId,
+        PlaybackOccurrenceId(
+          storageId: file.storageId,
+          path: backgroundOccurrencePath(file),
+          occurrenceIndex: 0,
+        ),
+      );
+
+  static Future<int?> _locateIn(
+    String scenarioId,
+    PlaybackOccurrenceId occurrence,
+  ) async {
+    try {
+      final item =
+          await usePlaybackScenarioStore().resolver.resolveItemByOccurrenceFor(
+                scenarioId: scenarioId,
+                occurrence: occurrence,
+              );
+      return item?.virtualIndex;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Playback files of a resolved page.
   ///
-  /// The stream is the reserved tag's RAW membership (VM overlay is skipped), so
-  /// every item is a real single file. A non-file item is skipped defensively.
-  /// The storage lookup is memoized per storageId: a page holds one storage in
-  /// practice, and the lookup is a linear scan.
+  /// Every item is a real single file (VM overlay stays off for 副音), so a
+  /// non-file item is skipped defensively. The storage lookup is memoized per
+  /// storageId: a page holds one storage in practice, and the lookup is a
+  /// linear scan.
   static List<FileItem> _filesOf(Iterable<EffectivePlaybackItem> items) {
     final out = <FileItem>[];
     final storages = <String, Storage?>{};
@@ -193,22 +250,9 @@ class BackgroundScenarioPool {
     }
     return out;
   }
-
-  /// The remembered item's canonical media key, read from the scenario state
-  /// directly (the 副音 workspace has no sources, so it cannot be recovered
-  /// through the scenario resolver).
-  static Future<String?> _rememberedKey(String scenarioId) async {
-    try {
-      final state = await usePlaybackScenarioStore().getState(scenarioId);
-      final occurrence = state?.currentPlaybackOccurrence;
-      if (occurrence == null) return null;
-      return canonicalKey(occurrence.storageId, occurrence.path);
-    } catch (_) {
-      return null;
-    }
-  }
 }
 
 /// Backwards-compatible alias for the retired `guardedBgPool()`.
 Future<List<FileItem>> guardedBgPool() =>
     BackgroundScenarioPool.shared.guardedPool();
+

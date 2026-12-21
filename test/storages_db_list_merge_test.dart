@@ -51,7 +51,7 @@ void main() {
       id: 'w',
       name: 'NAS',
       host: '192.168.1.2',
-      port: '5005',
+      port: '8080',
       username: '',
       password: '',
       https: false,

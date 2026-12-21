@@ -8,11 +8,13 @@ import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart
 import 'package:iris/features/background_playback/model/enum/bg_cross_action.dart';
 import 'package:iris/features/background_playback/model/enum/bg_exhausted_action.dart';
 import 'package:iris/features/background_playback/model/enum/bg_gate_stop_behavior.dart';
+import 'package:iris/features/background_playback/model/enum/bg_pip_anchor.dart';
 import 'package:iris/features/background_playback/model/enum/bg_quick_bar_align.dart';
 import 'package:iris/features/background_playback/model/enum/bg_quick_panel.dart';
 import 'package:iris/features/background_playback/model/enum/bg_queue_sync_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_reactivate_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
+import 'package:iris/features/background_playback/model/enum/bg_split_axis.dart';
 import 'package:iris/features/background_playback/model/enum/bg_step_mode.dart';
 import 'package:iris/features/background_playback/model/enum/bg_sticky_consume.dart';
 import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
@@ -64,17 +66,42 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
   bool get bgPairInEffect =>
       enabled && gateOpen && !bgOutOfScope && !bgExhausted && !bgQueueEnded;
 
-  /// Whether the shared controls may address the 副音 runtime right now: the
-  /// pair is in effect AND the target is bg. A closed gate always reads as
-  /// foreground — even against a stale target flag — so a deactivation can
-  /// never leave transport driving a dead bg.
-  bool get bgOwnsControls =>
+  /// Whether the pair can be addressed at all (routing rows, target switches):
+  /// the subsystem is on, the gate is open and the run is not parked for good.
+  /// Independent of which runtime is targeted and of audibility - a parked
+  /// pair is still addressable, it just must not sound. 虚拟剪播 suspension is
+  /// a separate fact every consumer ANDs in itself.
+  bool get bgAddressable => enabled && gateOpen && !bgExhausted;
+
+  /// Whether the shared controls ADDRESS the 副音 runtime right now (the blue
+  /// frame, the queue panel, shuffle, prev/next, the keyboard target).
+  ///
+  /// Deliberately WEAKER than [bgPairInEffect]: a pair that is out of 作用范围
+  /// or walked off its queue is still addressable - the engine may jump, it
+  /// just must never sound - so the user keeps operating the queue and the
+  /// projected slider there. The terminal stopRestoreFg state and a closed gate
+  /// still hand the controls back, exactly like before.
+  bool get bgUiTarget =>
+      bgAddressable && controlTarget == ControlTarget.background;
+
+  /// Whether the 副音 engine may take the TRANSPORT (play/pause, step) right
+  /// now: the pair is audible AND targeted. This is the only predicate a
+  /// transport route may test - a parked engine must never start from the play
+  /// button.
+  bool get bgTransportTarget =>
       bgPairInEffect && controlTarget == ControlTarget.background;
 
-  /// Whether the video surface may show the 副音 picture right now (same rule
-  /// as [bgOwnsControls], over the display target).
+  /// Whether the video surface may show the 副音 picture right now (the pair
+  /// must be audible, over the display target).
   bool get bgOwnsDisplay =>
       bgPairInEffect && displayTarget == ControlTarget.background;
+
+  /// Whether the picture row reads as "the 副音 picture is shown": fullscreen
+  /// follows the display target, pip/split follow [showBgVideo] (the
+  /// foreground picture never leaves, so the display target is irrelevant).
+  bool get bgPictureShown => bgVideoLayout == BgVideoLayout.fullscreen
+      ? displayTarget == ControlTarget.background
+      : showBgVideo;
 
   const factory BackgroundPlaybackState({
     @JsonKey(includeToJson: false, includeFromJson: false)
@@ -108,9 +135,20 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     @Default(true)
     bool bgPanelVisible,
 
-    /// Layout of the 副音 video surface (fullscreen implemented; pip/split
-    /// are persisted placeholders with no behavior yet).
+    /// Layout of the 副音 video surface (see `services/bg_surface_layout.dart`).
     @Default(BgVideoLayout.fullscreen) BgVideoLayout bgVideoLayout,
+
+    /// Where the pip window sits when [bgVideoLayout] is `pip`.
+    @Default(BgPipAnchor.bottomRight) BgPipAnchor bgPipAnchor,
+
+    /// Pip window size as a percent of the player area, per axis.
+    @Default(30) int bgPipSizePercent,
+
+    /// Orientation of the split when [bgVideoLayout] is `split`.
+    @Default(BgSplitAxis.horizontal) BgSplitAxis bgSplitAxis,
+
+    /// Percent of the usable axis taken by the foreground pane in a split.
+    @Default(70) int bgSplitPrimaryPercent,
 
     /// Foreground ↔ 副音 linkage (D 节): when the foreground switches media,
     /// re-resolve the mapping of the NEW foreground file at its current
@@ -215,8 +253,12 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     /// launch so enabling 副音 reuses it instead of paying the
     /// Player/VideoController construction — that construction is what paints
     /// the black flash. Persisted via the `bg.` AUX row.
+    ///
+    /// Default OFF: 副音 loads its resources on demand (the first enable pays
+    /// the construction) and keeps them for the rest of the session. Also
+    /// mirrors `background_playback_settings_contribution`.
     @JsonKey(includeToJson: false, includeFromJson: false)
-    @Default(true)
+    @Default(false)
     bool keepWarmPlayer,
 
     /// Whether the 副音 feature is armed (enabled, stopped) when the app
@@ -225,8 +267,10 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     /// holds an idle engine while the run is OFF. Persisted as the
     /// `bg.startArmed` AUX row; a runtime change takes effect on the NEXT
     /// launch (never mid-session).
+    ///
+    /// Default OFF: nothing 副音-related runs at launch unless the user asks.
     @JsonKey(includeToJson: false, includeFromJson: false)
-    @Default(true)
+    @Default(false)
     bool startArmed,
 
     /// What the quick-bar gate / bg stop button does when it closes the gate:
@@ -318,9 +362,10 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     ControlTarget displayTargetBeforeFakeCut,
 
     /// Whether starting 副音 hands the shared controls to it (第 3 轮追加需求).
-    /// Turning this off leaves the controls on the foreground when 副音 starts.
+    /// Off by default: starting 副音 leaves the controls on the foreground, and
+    /// the user opts in from the meta switch (ENG-7 / decision 0044).
     @JsonKey(includeToJson: false, includeFromJson: false)
-    @Default(true)
+    @Default(false)
     bool autoFocusControl,
 
     /// ── 进度联动 (第 3 轮问题 3，拆成两轴) ──
@@ -486,6 +531,14 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     @JsonKey(includeToJson: false, includeFromJson: false)
     @Default(0)
     int bgRunSeq,
+
+    /// Session: bumped by an explicit "release resources": the runtime drops
+    /// its resident engine (the residency latch is keyed on this) and the
+    /// next enable builds a fresh one. Never persisted - a release is a
+    /// session action, not a preference.
+    @JsonKey(includeToJson: false, includeFromJson: false)
+    @Default(0)
+    int engineReleaseSeq,
 
     /// Session: file-local ms ceiling for bg seeks under 仅当前 + 高同步
     /// (the mapped foreground position must stay within the fg file's
@@ -799,7 +852,7 @@ abstract class BackgroundPlaybackState with _$BackgroundPlaybackState {
     @Default(true) bool shuffle,
 
     /// Seed of 副音's OWN shuffle order, applied to the resolved candidate
-    /// stream (see `shuffleBySeed`). 0 = not shuffled.
+    /// stream (see `BackgroundScenarioPool.resolvePage`). 0 = not shuffled.
     ///
     /// Deliberately a background-local value: the candidate stream IS the
     /// reserved tag's view, and writing the shuffle into that shared view state

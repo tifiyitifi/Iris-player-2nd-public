@@ -1,7 +1,8 @@
 # 0004 - Desktop keyboard exact stepping belongs to the window feature
 
-- Status: accepted
+- Status: superseded by 0005
 - Date: 2026-12-01
+- Superseded by: 0005
 
 ## Context
 

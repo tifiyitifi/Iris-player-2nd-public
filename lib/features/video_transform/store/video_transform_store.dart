@@ -1,12 +1,14 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/video_transform/model/enum/video_rotation.dart';
+import 'package:iris/features/video_transform/model/enum/video_transform_scope.dart';
 import 'package:iris/features/video_transform/model/video_transform_state.dart';
 
-/// Session-scoped picture adjustment (mirror / rotation / color).
+/// Picture adjustment for the current run (mirror / rotation / color).
 ///
-/// A plain [Store] — NOT a `PersistentStore`: the state must not survive a
-/// media change or an app restart (see [VideoTransformState]). Setters clamp the
+/// A plain [Store] — NOT a `PersistentStore`: the state must not survive an
+/// app restart (see [VideoTransformState]). The [VideoTransformScope] decides
+/// whether a media change keeps the picture or clears it. Setters clamp the
 /// color range so a slider can never push a backend out of its own scale.
 class VideoTransformStore extends Store<VideoTransformState> {
   VideoTransformStore() : super(const VideoTransformState());
@@ -23,8 +25,8 @@ class VideoTransformStore extends Store<VideoTransformState> {
   String? _lastMediaKey;
   bool _mediaKeySynced = false;
 
-  /// Reports the media identity the surface is showing and clears the session
-  /// when it changes.
+  /// Reports the media identity the surface is showing and clears the picture
+  /// when it changes under [VideoTransformScope.once].
   ///
   /// A `null` key means "nothing is playing yet" (a stop, or a transient queue
   /// rebuild) — NOT a new media — so it keeps the session: re-opening the SAME
@@ -34,7 +36,9 @@ class VideoTransformStore extends Store<VideoTransformState> {
   ///   must survive it);
   /// - re-reporting the same key (a surface remount after a backend switch)
   ///   keeps the adjustment;
-  /// - a different real key resets.
+  /// - a different real key resets under [VideoTransformScope.once] and is
+  ///   kept under [VideoTransformScope.always]. The key is always recorded, so
+  ///   switching back to `once` compares against the right media.
   void syncMediaKey(String? mediaKey) {
     // Ignore "no media": the last real identity stays the comparison point.
     if (mediaKey == null) return;
@@ -45,7 +49,7 @@ class VideoTransformStore extends Store<VideoTransformState> {
     }
     if (_lastMediaKey == mediaKey) return;
     _lastMediaKey = mediaKey;
-    resetAll();
+    if (state.scope == VideoTransformScope.once) resetAll();
   }
 
   /// Drops the media-sync bookkeeping. Tests only: the store is a process-wide
@@ -55,6 +59,14 @@ class VideoTransformStore extends Store<VideoTransformState> {
   void forgetMediaKey() {
     _lastMediaKey = null;
     _mediaKeySynced = false;
+  }
+
+  /// Changes how long the adjustment lives. Deliberately does NOT touch the
+  /// picture: switching back to [VideoTransformScope.once] must not undo what
+  /// is being watched; the next media change is what resets.
+  void setScope(VideoTransformScope value) {
+    if (state.scope == value) return;
+    set(state.copyWith(scope: value));
   }
 
   void setFlipHorizontal(bool value) {
@@ -124,10 +136,20 @@ class VideoTransformStore extends Store<VideoTransformState> {
     set(state.copyWith(brightness: 0, contrast: 0, saturation: 0));
   }
 
-  /// Restores the untouched picture.
+  /// Restores the untouched picture, keeping the [VideoTransformScope].
+  ///
+  /// The scope is a mode, not an adjustment: "Reset all" clears what is on
+  /// screen, it does not silently change whether the next video keeps it.
   void resetAll() {
     if (state.isNeutral) return;
-    set(const VideoTransformState());
+    set(state.copyWith(
+      flipHorizontal: false,
+      flipVertical: false,
+      rotation: VideoRotation.none,
+      brightness: 0,
+      contrast: 0,
+      saturation: 0,
+    ));
   }
 
   static double _clampColor(double value) {

@@ -5,7 +5,6 @@
   "add_favorite": "Add favorite",
   "add_folder": "Add folder",
   "add_ftp_storage": "Add FTP storage",
-  "add_local_storage": "Add local storage",
   "add_storage": "Add storage",
   "add_to_play_queue": "Add to play queue",
   "add_webdav_storage": "Add WebDAV storage",
@@ -24,7 +23,6 @@
   "check_update": "Check update",
   "checked_new_version": "Checked new version",
   "close": "Close",
-  "confirmUpdate": "Confirm update",
   "keyboard_form_drag": "Drag to move",
   "keyboard_form_resize": "Drag to resize",
   "crop": "Crop",
@@ -33,15 +31,12 @@
   "device": "Device",
   "download": "Download",
   "download_and_update": "Download and update",
-  "download_error": "Download error",
   "edit": "Edit",
   "edit_folder": "Edit folder",
   "edit_ftp_storage": "Edit FTP storage",
-  "edit_local_storage": "Edit local storage",
   "edit_webdav_storage": "Edit WebDAV storage",
   "enter_fullscreen": "Enter fullscreen",
   "exit": "Exit",
-  "exit_app_back_again": "Press back again to exit.",
   "exit_fullscreen": "Exit fullscreen",
   "experimental": "Experimental",
   "favorites": "Favorites",
@@ -58,9 +53,7 @@
   "last_modified": "Last modified",
   "light": "Light",
   "local_storage": "Local storage",
-  "media_file_does_not_exist": "Media file does not exist",
   "menu": "Menu",
-  "more_options": "More options",
   "mute": "Mute",
   "name": "Name",
   "network_storage": "Network storage",
@@ -108,7 +101,6 @@
   "stretch": "Stretch",
   "subtitle": "Subtitle",
   "subtitle_and_audio_track": "Subtitles / Audio / Virtual cut",
-  "subtitle_file_does_not_exist": "Subtitle file does not exist",
   "system": "System",
   "test_connection": "Test connection",
   "theme_mode": "Theme mode",
@@ -142,42 +134,10 @@
   "reuse_last_orientation_description":
   "When disabled, the app starts using your default orientation.",
 
-  "circle_slider_center_action":"Circle Slider Center Action",
-
   "circle_slider_center_none":"Do nothing",
   "circle_slider_center_toggle_controls":"Show / hide control overlay",
   "circle_slider_center_toggle_play_pause":"Play / Pause",
   "circle_slider_center_switch_group":"Switch bottom control group",
-
-  "gesture_backward_10s": "Rewind 10 seconds",
-  "@gesture_backward_10s": {
-    "description": "Gesture hint for double tap on left side to rewind playback"
-  },
-
-  "gesture_play_pause": "Play / Pause",
-  "@gesture_play_pause": {
-    "description": "Gesture hint for tap in center area to toggle play or pause"
-  },
-
-  "gesture_forward_10s": "Forward 10 seconds",
-  "@gesture_forward_10s": {
-    "description": "Gesture hint for double tap on right side to forward playback"
-  },
-
-  "gesture_brightness": "Brightness",
-  "@gesture_brightness": {
-    "description": "Vertical gesture hint for adjusting screen brightness"
-  },
-
-  "gesture_volume": "Volume",
-  "@gesture_volume": {
-    "description": "Vertical gesture hint for adjusting volume"
-  },
-
-  "gesture_speed_control": "Playback speed",
-  "@gesture_speed_control": {
-    "description": "Gesture hint for controlling playback speed"
-  },
 
   "show_gesture_overlay": "Gesture guide",
   "@show_gesture_overlay": {
@@ -185,8 +145,6 @@
   },
 
 
-
-  "gesture_settings": "Gesture Settings",
 
   "landscape_gesture_profile": "Landscape Gesture",
   "portrait_gesture_profile": "Portrait Gesture",
@@ -196,13 +154,6 @@
   "gesture_profile_right_hand": "Right-hand",
   "gesture_profile_left_hand": "Left-hand",
   "gesture_profile_tag_play": "Tag play",
-
-  "landscape_gesture_profile_desc":
-  "Controls how landscape gestures behave during playback.",
-
-  "portrait_gesture_profile_desc":
-  "Controls how portrait gestures behave during playback.",
-
 
   "show_controls_on_play_to_pause": "Show controls when paused",
   "show_controls_on_play_to_pause_description":
@@ -234,15 +185,12 @@
     }
   },
 
-  "export_import": "Export / Import",
   "export_options": "Export options",
   "import_options": "Import options",
 
   "export_import_app_settings": "App Settings",
   "storage_favorites": "Storage / Favorites",
 
-  "storage_import_mode": "Storage import mode",
-  "import_append": "Append",
   "import_override": "Override",
   "import_override_hint": "If off → append",
 
@@ -255,7 +203,6 @@
   "export_failed": "Export failed",
   "import_failed": "Import failed",
 
-  "export_cancelled": "Export cancelled",
   "import_cancelled": "Import cancelled",
 
   "import_nothing_selected": "Nothing selected to import",
@@ -303,7 +250,6 @@
       "here": {"type": "String"}
     }
   },
-  "transfer_export_pass_required": "Exporting network storages needs a passphrase",
   "transfer_export_pass_note": "Network storages need passphrase encryption (never plaintext)",
   "transfer_export_pass_numeric": "Numeric passphrase",
   "transfer_export_pass_custom": "Custom passphrase",
@@ -399,37 +345,6 @@
   "transfer_audit_clear": "Clear",
   "transfer_audit_clear_all": "Clear all",
   "transfer_audit_cleared": "Cleared",
-  "playq_search_title": "Search play queue",
-  "playq_search_hint": "Enter filename keywords",
-  "playq_search": "Search",
-  "playq_search_label": "Search",
-  "playq_search_active": "Search: {query} (clear)",
-  "@playq_search_active": {
-    "placeholders": {
-      "query": {"type": "String"}
-    }
-  },
-  "playq_add": "Add",
-  "playq_delete": "Delete",
-  "playq_delete_title": "Delete",
-  "playq_delete_body": "This removes the current playing item from the queue. Continue?",
-  "playq_sort_title": "Sort",
-  "playq_sort_tip": "Sort",
-  "playq_sort_asc": "Ascending",
-  "playq_sort_desc": "Descending",
-  "playq_sort_title_field": "By title",
-  "playq_sort_filename": "By filename",
-  "playq_sort_ext": "By extension",
-  "playq_sort_size": "By size",
-  "playq_sort_duration": "By duration",
-  "playq_sort_date": "By date",
-  "playq_sort_shuffle": "Shuffle",
-  "playq_sort_group_folder": "Group contiguous by folder",
-  "playq_move_top": "Move to top",
-  "playq_move_up": "Move up",
-  "playq_move_down": "Move down",
-  "playq_move_bottom": "Move to bottom",
-  "playq_remove": "Remove from queue",
   "search_play_options_body": "This media cannot be played from the current playing scenario queue.",
   "search_play_file_only": "Play this media only",
   "search_play_folder": "Play its folder",
@@ -561,8 +476,6 @@
   "keybind_act_large_seek_forward": "Large seek forward",
   "keybind_act_huge_seek_backward": "Huge seek backward",
   "keybind_act_huge_seek_forward": "Huge seek forward",
-  "keybind_act_fine_seek_backward": "Step back 1s (exact)",
-  "keybind_act_fine_seek_forward": "Step forward 1s (exact)",
   "keybind_act_strict_seek_backward": "Strict step back (seek step)",
   "keybind_act_strict_seek_forward": "Strict step forward (seek step)",
   "keybind_act_seek_step_popover": "Adjust seek step",
@@ -607,6 +520,7 @@
   "keybind_act_storages": "Storages browser",
   "keybind_act_history": "History panel",
   "keybind_act_more_menu": "More menu",
+  "keybind_act_video_transform": "Picture adjustment panel",
   "keybind_act_open_file": "Open file",
   "keybind_act_open_link": "Open link",
   "keybind_act_close_playback": "Close playback",
@@ -702,28 +616,15 @@
   },
   "ed_mode_meta": "Metadata mode (legacy behavior can be restored here)",
   "ed_mode_legacy": "Legacy mode (legacy persistence & runtime)",
-  "ed_scope_all": "All (video + audio)",
-  "ed_scope_video": "Video only",
-  "ed_scope_audio": "Audio only",
   "ed_osd_always": "Always show",
   "ed_osd_hide": "Silent while the control bar is visible",
-  "ed_osd_single": "Single line",
-  "ed_osd_two": "Two lines",
   "ed_shot_default_mobile": "Default: Pictures/IRIS",
   "ed_shot_default_desktop": "Default: Pictures/IRIS (portable: bundled)",
 
   "gesture_settings_title": "Gesture Region Settings",
   "gesture_settings_profile": "Profile",
   "gesture_settings_intent": "Gesture Type",
-  "gesture_region_edit_title": "Edit Gesture Regions",
-  "gesture_region_edit_subtitle":
-  "Drag lines to resize regions (≥10%).\nTap a region to change its action.",
-
   "reset_gesture_layout_title": "Reset Gesture Layout",
-  "reset_gesture_layout_subtitle": "Restore gesture regions to default layouts",
-  "reset_gesture_layout_default": "Default layout",
-  "reset_gesture_layout_right": "Right hand layout",
-  "reset_gesture_layout_left": "Left hand layout",
   "reset": "Reset",
 
   "gesture_profile_default": "Default",
@@ -771,15 +672,6 @@
   "title_field_media_name": "Media name",
   "title_font_size": "Title font size",
 
-  "use_classic_title_bar": "Use classic title bar",
-  "use_classic_title_bar_desc": "Show the original window title bar instead of the new overlay style.",
-
-  "use_legacy_control_bar": "Use legacy control bar",
-  "use_legacy_control_bar_desc": "Switch between the old and the new control bar layout",
-
-  "use_legacy_storage_mode": "Use legacy storage mode",
-  "use_legacy_storage_mode_desc": "Use device-persisted storages instead of the database-backed system",
-
   "popup_direction": "Popup direction",
   "popup_direction_left": "From left",
   "popup_direction_right": "From right",
@@ -797,8 +689,6 @@
 
   "set_slider_type": "Slider type",
   "set_phone_landscape_controls": "Phone landscape controls",
-  "set_snake_fine_window": "Fine tune range",
-  "set_seek_step_seconds": "Seek step",
   "set_keyboard_shortcut_scheme": "Keyboard shortcut scheme",
   "set_desktop_control_bar_layout": "Desktop control bar layout",
   "set_group_desktop_hover": "On mouse move",
@@ -814,8 +704,6 @@
   "set_webdav_scan_mode_legacy": "Legacy serial scan",
   "set_browse_media_scope": "Browse media scope",
   "set_resume_on_startup": "Resume on startup",
-  "set_sync_legacy_blob": "Legacy store sync",
-  "set_metadata_settings_gate": "Metadata settings system",
   "set_warning_dialog_prefs": "Warning dialogs",
   "set_identity_entries": "Custom desktop entries",
   "set_osd_enabled": "Keyboard OSD",
@@ -903,8 +791,6 @@
   "transfer_audit_log_desc": "Review the time, encryption and result of every settings import/export",
   "set_window_fit_mode_desc": "Fit the window to each video's resolution on open, or keep the current window size (desktop only)",
 
-  "set_snake_fine_window_desc": "+-seconds around the anchor (shared)",
-  "set_seek_step_seconds_desc": "Shared step for double-tap, vertical swipe and dial corners. The value is a minimum target: the media-kit backend lands on the nearest keyframe, so the real jump can be larger than the step (priority: smooth playback).",
   "set_keyboard_shortcut_scheme_desc": "PotPlayer-aligned Windows keys. Falls back to IRIS classic while the metadata system is off",
   "set_desktop_control_bar_layout_desc": "Three rows: position/duration above a full-width seek bar, then the buttons. Falls back to the one-line bar while the metadata system is off",
   "set_warning_dialog_prefs_desc": "Choose which recoverable warnings may be silenced. Destructive and error dialogs always show",
@@ -913,8 +799,6 @@
   "set_webdav_scan_mode_desc": "How a wildcard IPv4 host is resolved to a device. Automatic discovery is subnet-aware with bounded concurrency; legacy serial scan probes one address at a time",
   "set_browse_media_scope_desc": "Only media in scope is listed; out-of-scope files stay in the library but are hidden while browsing (metadata mode only)",
   "set_resume_on_startup_desc": "Auto-resume last media from last position on app start (metadata mode only; off restores paused state)",
-  "set_sync_legacy_blob_desc": "Also mirror every change into the legacy secure-storage blob while metadata mode is ON (rollback safety)",
-  "set_metadata_settings_gate_desc": "Store settings as DB rows (experimental, rollback-safe)",
   "set_identity_entries_desc": "Create home-screen shortcuts with a custom icon and name, optionally bound to a scenario + tag",
   "set_auto_resize_desc": "Auto-resize window to video aspect (desktop only; not in fullscreen/maximized; portable build defaults on)",
   "set_playlist_panel_mode_desc": "Side: docked right next to video (draggable 240-600px); Floating: centered popup. Long-press list or button to switch anytime",
@@ -953,7 +837,6 @@
       "subAudio": {"type": "String"}
     }
   },
-  "set_circle_slider_center_action_desc": "Tap center: no action / hide control bar / play-pause (circle mode only)",
   "set_screen_orientation_desc": "Follow system / force landscape-portrait; auto falls back when 'remember last orientation' is on",
   "set_gesture_profile_desc": "Unified gesture scheme: Classic / Region left-right; portrait fixed to Region normal",
   "set_virtual_media_desc": "Virtually concatenate continuous media by rule (duration probe / failed segments in red; scrubber ticks visible)",
@@ -1070,8 +953,6 @@
   "dlg_no_media_title": "No playable content found",
   "dlg_no_media_message": "None of the selected items are in the media database. Add them as sources anyway?",
   "dlg_no_media_confirm": "Add anyway",
-  "dlg_warn_physical_delete_title": "Warn before moving files to recycle bin",
-  "dlg_warn_physical_delete_desc": "When Shift+Delete deletes the current file on the Windows player",
   "dlg_warn_force_append_title": "Warn before force-adding unplayable items",
   "dlg_warn_force_append_desc": "When the selection is outside the media library but will still join the play source",
   "dlg_warn_gesture_cancel_title": "Warn before discarding gesture edits",
@@ -1432,7 +1313,6 @@
   "tag_cancel": "Cancel",
   "tag_create": "Create",
   "tag_save": "Save",
-  "tag_edit_prefix": "Edit",
   "tag_manage_title": "Manage tags",
   "tag_empty": "No tags yet",
   "tag_close": "Close",
@@ -1629,7 +1509,6 @@
       "count": {"type": "int"}
     }
   },
-  "scn_scan_sources_offline": "Unreachable — cannot scan",
   "scn_scan_paused": "Paused",
   "scn_scan_sources_running": "Updating sources {index}/{total} · {storage}",
   "@scn_scan_sources_running": {
@@ -1757,6 +1636,23 @@
   "lib_sort_created": "Created",
   "lib_sort_updated": "Updated",
   "lib_sort_tip": "Sort",
+  "tag_lib_title": "Tags",
+  "tag_lib_entry_subtitle": "{count} tags",
+  "@tag_lib_entry_subtitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "tag_lib_count": "{count} items",
+  "@tag_lib_count": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "tag_lib_play_tag": "Play whole tag",
+  "tag_lib_sort_tag_added": "Tag added time",
+  "tag_lib_empty": "No tags yet.",
+  "tag_lib_add_as_source": "Add tag as source",
   "lib_recursive": "Recursive",
   "lib_direct_only": "Direct only",
   "lib_play_folder": "Play current folder",
@@ -1902,6 +1798,69 @@
   "gest_edit_regions": "Edit regions",
   "gest_reset": "Reset",
   "gest_confirm": "Confirm",
+  "gesture_region_sheet_title": "Region settings",
+  "gesture_region_action_section": "Action",
+  "gesture_region_tap_guard": "Ignore single taps after a double tap",
+  "gesture_region_tap_guard_hint": "Within this region, single taps are ignored for {duration} after a double tap.",
+  "@gesture_region_tap_guard_hint": {
+    "placeholders": {
+      "duration": {"type": "String"}
+    }
+  },
+  "gesture_region_tap_guard_zero": "Choose at least one second.",
+  "guide_tap_guard_label": "Double tap: taps off for {duration}",
+  "@guide_tap_guard_label": {
+    "placeholders": {
+      "duration": {"type": "String"}
+    }
+  },
+  "duration_hms": "{h} h {m} min {s} s",
+  "@duration_hms": {
+    "placeholders": {
+      "h": {"type": "String"},
+      "m": {"type": "String"},
+      "s": {"type": "String"}
+    }
+  },
+  "duration_hm": "{h} h {m} min",
+  "@duration_hm": {
+    "placeholders": {
+      "h": {"type": "String"},
+      "m": {"type": "String"}
+    }
+  },
+  "duration_hs": "{h} h {s} s",
+  "@duration_hs": {
+    "placeholders": {
+      "h": {"type": "String"},
+      "s": {"type": "String"}
+    }
+  },
+  "duration_h": "{h} h",
+  "@duration_h": {
+    "placeholders": {
+      "h": {"type": "String"}
+    }
+  },
+  "duration_ms": "{m} min {s} s",
+  "@duration_ms": {
+    "placeholders": {
+      "m": {"type": "String"},
+      "s": {"type": "String"}
+    }
+  },
+  "duration_m": "{m} min",
+  "@duration_m": {
+    "placeholders": {
+      "m": {"type": "String"}
+    }
+  },
+  "duration_s": "{s} s",
+  "@duration_s": {
+    "placeholders": {
+      "s": {"type": "String"}
+    }
+  },
   "sld_title": "Sideway panel settings",
   "sld_mode_label": "Control bar layout",
   "sld_mode_normal": "Normal · full-width bottom bar",
@@ -1959,6 +1918,17 @@
   "sld_action_play_pause": "Play/Pause",
   "sld_action_switch_group": "Switch group",
   "set_group_center_zone": "Center tap zones",
+  "set_group_screenshots": "Screenshots",
+  "settings_search_hint": "Search settings",
+  "settings_search_empty": "No matching settings",
+  "settings_group_items": "{count, plural, =1{1 item} other{{count} items}}",
+  "@settings_group_items": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "center_zone_inward": "Inward (toward screen center)",
   "center_zone_outward": "Outward (screen edge)",
   "center_zone_top": "Top",
@@ -1973,8 +1943,6 @@
   "control_group_button_tip": "Switch bottom control group",
   "screen_lock_lock": "Lock screen",
   "screen_lock_unlock": "Unlock",
-  "control_group_playback": "Playback controls",
-  "control_group_background": "Sub-audio controls",
   "phone_mode_normal": "Normal controls",
   "phone_mode_right": "Right-side controls",
   "phone_mode_left": "Left-side controls",
@@ -2030,7 +1998,13 @@
   "menu_screenshot": "Capture current frame",
   "menu_video_transform": "Picture adjustment",
   "video_transform_panel_title": "Picture adjustment",
-  "video_transform_session_hint": "Session only — resets when the video changes.",
+  "video_transform_scope": "Scope",
+  "video_transform_scope_once": "This video",
+  "video_transform_scope_always": "All videos",
+  "video_transform_hint_once": "This video only — switching videos restores the picture.",
+  "video_transform_hint_always": "Keeps the picture across videos until you reset it (this run only).",
+  "video_transform_help_title": "About picture adjustment",
+  "video_transform_help_body": "Mirror, rotation and color only affect the display, never the file. The scope decides whether the next video keeps the adjustment. Desktop shortcut: Alt + V (default; change it in Settings → Keyboard). Screenshots save the frame with the current orientation.",
   "video_transform_orientation": "Orientation",
   "video_transform_rotation": "Rotation",
   "video_transform_flip_horizontal": "Mirror horizontally",
@@ -2048,12 +2022,6 @@
   "@video_transform_reset_item": {
     "placeholders": {
       "label": {"type": "String"}
-    }
-  },
-  "menu_fine_tune": "Fine tune range: ±{sec}s",
-  "@menu_fine_tune": {
-    "placeholders": {
-      "sec": {"type": "int"}
     }
   },
   "jump_overflow_body": "Input {input} exceeds total {total}.\nJump to {target} (1s before end)?",
@@ -2285,12 +2253,6 @@
   },
   "lib_add_to_library": "Add to Library",
   "lib_info_files": "Files",
-  "lib_info_selected_items": "Selected: {count} items",
-  "@lib_info_selected_items": {
-    "placeholders": {
-      "count": {"type": "int"}
-    }
-  },
   "lib_added_sources": "Added {count} source(s) to library",
   "@lib_added_sources": {
     "placeholders": {
@@ -2612,8 +2574,6 @@
   "dock_playlist": "Playlist",
   "dock_tip_docked": "Currently: docked at side · tap to switch to floating",
   "dock_tip_floating": "Currently: floating · tap to switch to side dock",
-  "dock_stay_open": "Keep playlist open",
-  "dock_close_on_play": "Close on play",
   "dock_tip_docked_full": "Currently: docked at side (alongside video, draggable width) · tap to switch to floating ({hint})",
   "@dock_tip_docked_full": {
     "placeholders": {
@@ -2951,10 +2911,6 @@
   "set_tag_play_view_stack": "Previous-view return row",
   "set_tag_play_view_stack_desc": "When switching tags, show a 'previous view' row that jumps back to the previously played tag. Off by default — the selected tag is already shown by the radio.",
   "group_tag_play": "Tag play",
-  "seed_temp_name": "Temp marks",
-  "seed_temp_desc": "30-min jump-back · delete 6h after expiry",
-  "seed_perm_name": "Starred",
-  "seed_perm_desc": "Starred · permanent jump-back",
   "tag_gate_meta_body": "Tag requires the metadata settings mode (meta-driven).\nEnable \"Use metadata settings\" in Settings.",
   "tag_gate_scenario_body": "Tag view switching requires scenario-driven playback.\nEnable \"Use scenario-driven playback\" in Settings.",
   "portable_fallback_title": "Portable mode unavailable",
@@ -3139,7 +3095,6 @@
       "sec": {"type": "int"}
     }
   },
-  "play_gesture_layout": "Gesture layout",
   "scan_reminder_title": "Rescan reminder window",
   "scan_reminder_body": "When a directory exceeds this time since its last full scan, playback warns to rescan first.\nSet to 0 to disable the reminder.",
   "scan_reminder_over": "Over",
@@ -3149,36 +3104,41 @@
   "menu_background_playback": "Background Playback",
   "bg_gate_meta_body": "Background Playback requires the metadata settings mode (meta-driven).\nEnable \"Use metadata settings\" in Settings.",
   "bg_no_candidates_body": "No background candidates yet.\nTag some videos with the \"Background Voice Candidate\" tag, then start Background Playback again.",
-  "bg_target_foreground": "Video",
-  "bg_target_background": "Sub Audio",
-  "bg_close_tooltip": "Close Background Playback",
-  "bg_previous": "Previous",
-  "bg_play_pause": "Play / Pause",
-  "bg_next": "Next",
-  "bg_shuffle_tooltip": "Shuffle",
-  "bg_rate_label": "Playback speed",
-  "bg_show_video": "Show its picture",
   "bg_foreground_volume": "Video volume",
   "bg_background_volume": "Sub audio volume",
-  "bg_refresh_candidates": "Reload candidates",
   "bg_queue_title": "Sub Audio Queue",
   "bg_queue_empty": "No sub-audio candidates yet. Tag some videos with the \"Background Voice Candidate\" tag, then start Background Playback.",
+  "bg_save_name_prefix": "Sub ",
+  "bg_source_mode_menu": "Source set",
+  "bg_source_mode_tag_only": "Tag only",
+  "bg_source_mode_tag_and_foreground": "Tag + foreground",
+  "bg_source_mode_foreground_only": "Foreground only",
+  "bg_source_mode_custom": "Custom",
+  "bg_source_sync_auto": "Auto refresh",
+  "bg_source_sync_manual": "Manual refresh",
+  "bg_source_sync_now": "Sync now",
+  "bg_source_switch_to_custom": "Switch to custom",
+  "bg_source_load_scenario": "Load scenario",
+  "bg_source_load_confirm_title": "Load a scenario into Sub Audio?",
+  "bg_source_load_confirm_body": "\"{name}\" replaces the Sub Audio source set and switches it to custom.",
+  "@bg_source_load_confirm_body": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "bg_source_mode_confirm_title": "Change the source set?",
+  "bg_source_mode_confirm_sync": "Synchronizing rewrites the Sub Audio scenario's source list. Continue?",
   "bg_panel_toggle": "Sub Audio control panel",
-  "bg_panel_minimize": "Collapse",
-  "bg_panel_expand": "Expand",
   "bg_title_bar_sub": "Sub Audio ▸ {name}",
   "@bg_title_bar_sub": {
     "placeholders": {
       "name": {"type": "String"}
     }
   },
-  "bg_rate_locked": "Speed locked to the foreground video — turn off the lock in Settings to adjust it",
   "set_group_background_playback": "Sub Audio Playback",
   "bg_menu_tooltip": "Sub Audio",
-  "bg_scope_on_current": "Turn on Sub Audio (this media only)",
-  "bg_scope_off_current": "Turn off Sub Audio (this media only)",
-  "bg_scope_on_all": "Turn on Sub Audio (all media)",
-  "bg_scope_off_all": "Turn off Sub Audio (all media)",
   "bg_display_to_bg": "Show the Sub Audio picture",
   "bg_display_to_fg": "Show the video picture",
   "bg_control_to_bg": "Control Sub Audio",
@@ -3257,6 +3217,10 @@
   "bg_queue_sync_rebuild": "Rebuild the list",
   "bg_queue_sync_append": "Only on new additions",
   "bg_queue_same_file_title": "Already playing in the foreground",
+  "bg_preview_virtual_row_title": "Sub Audio plays single files",
+  "bg_preview_virtual_row_body": "This row merges several files. Expand it and pick one of its files to play as Sub Audio.",
+  "bg_preview_not_in_queue_title": "Not in the Sub Audio list",
+  "bg_preview_not_in_queue_body": "This file is not part of the Sub Audio source set right now, so it cannot play as Sub Audio. Add or refresh its source first.",
   "bg_queue_same_file_body": "This video is the one playing in the foreground, so it cannot play as Sub Audio at the same time. It stays in the list and becomes available once you switch to another video. To allow both at once, turn on 允许前景与副音同一文件.",
   "bg_duration_unknown": "Duration unknown",
   "bg_duration_probing": "Reading duration…",
@@ -3270,7 +3234,6 @@
       }
     }
   },
-  "bg_duration_network": "Duration not probed (network storage)",
   "bg_duration_retry": "Read duration again",
   "bg_duration_unknown_body": "The duration of \"{name}\" has not been resolved yet, so Sub Audio cannot be aligned to the video. Network storages are not probed automatically.",
   "@bg_duration_unknown_body": {
@@ -3280,10 +3243,8 @@
       }
     }
   },
-  "bg_align_update_to_current": "Update to current",
   "bg_align_auto_pause_label": "Ask before the aligned Sub Audio runs out",
   "bg_align_auto_pause_desc": "When the aligned Sub Audio has less than this much left, raise the alignment popup. Skipped when the end action keeps playing the next Sub Audio, since that continues automatically.",
-  "bg_align_auto_pause_off": "Off",
   "bg_align_button": "Alignment",
   "bg_align_auto_pause_seconds": "{seconds}s",
   "@bg_align_auto_pause_seconds": {
@@ -3322,24 +3283,19 @@
   "bg_step_mode_follow_link": "Follow the link",
   "set_bg_step_mode": "Sub Audio next/previous behavior",
   "set_bg_step_mode_desc": "Whether stepping Sub Audio also moves the video. \"Swap only\" changes just the Sub Audio track and keeps the video where it is; \"follow the link\" rolls the video to the mapped position (across files).",
-  "bg_switch_on": "Turn on Sub Audio",
-  "bg_switch_off": "Turn off Sub Audio",
   "bg_gate_play": "Play Sub Audio for this video",
   "bg_gate_stop": "Stop Sub Audio for this video (the feature stays on)",
   "bg_gate_fake_cut": "Sub Audio is paused while this video plays its virtual cut",
   "bg_blocked_by_fake_cut_body": "This video is playing its virtual cut, which owns the timeline Sub Audio is aligned to. Sub Audio resumes by itself once you leave this video.",
   "bg_feature_on": "Turn on Sub Audio",
   "bg_feature_off": "Turn off Sub Audio",
-  "bg_apply_on_current": "Apply Sub Audio to this video",
-  "bg_apply_off_current": "Stop applying Sub Audio to this video",
   "bg_no_current_media_body": "No video is playing, so there is no current media to apply Sub Audio to.",
   "bg_quick_panel_drag": "Drag to move",
-  "bg_scope_button": "Scope",
-  "bg_scope_dialog_title": "Sub Audio scope",
+  "bg_scope_button": "Sub Audio range",
   "bg_scope_current_only": "This video",
   "bg_scope_current_only_desc": "Only the video playing now uses Sub Audio; leaving it pauses Sub Audio while the feature stays on.",
-  "bg_scope_smart": "Smart",
-  "bg_scope_smart_desc": "A newly opened video stays off, but a video with a saved Sub Audio pairing starts it automatically (auto-play saved Sub Audio).",
+  "bg_scope_smart": "Current (session) + saved pairings (database)",
+  "bg_scope_smart_desc": "The current video (this session) plus every video with a saved Sub Audio pairing in the database; those start Sub Audio automatically.",
   "bg_scope_all": "All videos",
   "bg_scope_all_desc": "Sub Audio keeps playing its own queue across video switches.",
   "bg_scope_persist": "Keep across restarts",
@@ -3438,7 +3394,7 @@
   "dlg_warn_app_overview_title": "IRIS feature guide",
   "dlg_warn_app_overview_desc": "First-launch feature tour; reopen any time from Settings → About",
   "set_bg_auto_focus": "Hand the controls to Sub Audio on start",
-  "set_bg_auto_focus_desc": "When Sub Audio starts, the control bar, shortcuts and gestures drive it instead of the video (marked by a blue frame). Turn off to keep controlling the video",
+  "set_bg_auto_focus_desc": "Off by default: the control bar, shortcuts and gestures keep driving the video. Turn on to let Sub Audio take them when it starts (marked by a blue frame)",
   "set_bg_seek_link": "Seek linking",
   "set_bg_seek_link_desc": "Linked: a seek on either side moves the pair together. Fully independent: the two players never influence each other",
   "set_bg_use_saved_mapping": "Auto-use saved mappings",
@@ -3458,104 +3414,32 @@
   "set_bg_allow_same_file": "Allow same file in both players",
   "set_bg_allow_same_file_desc": "Lets the same physical video play in the foreground and as Sub Audio at once (off by default — the same file is skipped in the Sub Audio queue)",
   "set_bg_video_layout": "Sub picture layout",
-  "set_bg_video_layout_desc": "Fullscreen switches the picture to the Sub Audio video while Sub Audio is the control target. Picture-in-picture and Split view are placeholders not implemented yet",
+  "set_bg_video_layout_desc": "Fullscreen switches the picture to the Sub Audio video while Sub Audio is the control target. Picture-in-picture floats the Sub Audio picture over the video; Split view shares the area between the two pictures",
   "bg_layout_fullscreen": "Fullscreen",
-  "bg_layout_pip": "Picture-in-picture (coming soon)",
-  "bg_layout_split": "Split view (coming soon)",
-  "bg_src_kind_tag": "Tag",
-  "bg_src_kind_path": "Folder",
-  "bg_src_kind_file": "File",
-  "bg_src_kind_path_and_tag": "Folder + Tag",
-  "bg_src_field_tag": "Tag",
-  "bg_src_field_storage": "Storage ID",
-  "bg_src_field_path": "Path",
-  "bg_src_field_path_hint": "Canonical path inside the storage (scanned media)",
-  "bg_src_field_name": "Display name (optional)",
-  "bg_src_kind_directory": "Folders",
-  "bg_src_builtin_name": "Library tag-only source",
-  "bg_src_builtin_desc": "Built-in default — every member of the \"Background Voice Candidate\" tag",
-  "bg_src_auto_dedupe": "Auto-dedupe",
-  "bg_src_auto_dedupe_desc": "Emit a file once even when several sources match it (off by default — duplicates are yours to resolve)",
-  "bg_src_refresh_now": "Update now",
-  "bg_src_refresh_idle_body": "Sub Audio is not playing, so there is nothing to update now. Source changes apply the next time it starts.",
-  "bg_src_banner_fallback_title": "No active source",
-  "bg_src_banner_fallback_body": "Every source rule is off, so the built-in \"Library tag-only source\" is used instead.",
-  "bg_src_banner_refresh_body": "Source changes apply only after \"Update now\" or closing and reopening Sub Audio.",
-  "bg_src_edit": "Edit",
-  "bg_src_duplicate": "Duplicate",
-  "bg_src_delete": "Delete",
-  "bg_src_pin": "Pin to top",
-  "bg_src_unpin": "Unpin",
-  "bg_src_enabled": "Enabled",
-  "bg_src_field_description": "Description",
-  "bg_src_field_kind": "Source type",
-  "bg_src_field_sort": "Sort",
-  "bg_src_field_direction": "Direction",
-  "bg_src_field_tag_filter": "Filter by tag",
-  "bg_src_field_filter_tag": "Filter tag",
-  "bg_src_pick_dir": "Pick folder",
-  "bg_src_add_dir": "Add folder path",
-  "bg_src_sort_tag_added": "Tag added time",
-  "bg_src_sort_name": "Name",
-  "bg_src_sort_path": "Path",
-  "bg_src_sort_duration": "Duration",
-  "bg_src_sort_modified": "Modified time",
-  "bg_src_sort_size": "Size",
-  "bg_src_new_rule": "New source rule",
-  "bg_src_edit_rule": "Edit source rule",
-  "bg_src_delete_title": "Delete rule",
-  "bg_src_delete_body": "Delete \"{name}\"?",
-  "@bg_src_delete_body": {
-    "placeholders": {
-      "name": {"type": "String"}
-    }
-  },
-  "bg_src_copy_name": "{name} (copy)",
-  "@bg_src_copy_name": {
-    "placeholders": {
-      "name": {"type": "String"}
-    }
-  },
-  "bg_src_builtin_locked": "Built-in rule — cannot be deleted",
-  "bg_src_dir_count": "{n} folders",
-  "@bg_src_dir_count": {
-    "placeholders": {
-      "n": {"type": "int"}
-    }
-  },
-  "bg_src_pattern_count": "{n} conditions",
-  "@bg_src_pattern_count": {
-    "placeholders": {
-      "n": {"type": "int"}
-    }
-  },
-  "bg_src_summary_tag": "Tag · {tag}",
-  "@bg_src_summary_tag": {
-    "placeholders": {
-      "tag": {"type": "String"}
-    }
-  },
-  "bg_src_summary_dir": "{mode} · {scope}",
-  "@bg_src_summary_dir": {
-    "placeholders": {
-      "mode": {"type": "String"},
-      "scope": {"type": "String"}
-    }
-  },
-  "bg_src_summary_dir_tag": "{mode} · {scope} · tag {tag}",
-  "@bg_src_summary_dir_tag": {
-    "placeholders": {
-      "mode": {"type": "String"},
-      "scope": {"type": "String"},
-      "tag": {"type": "String"}
-    }
-  },
-  "bg_src_summary_file": "File · {path}",
-  "@bg_src_summary_file": {
-    "placeholders": {
-      "path": {"type": "String"}
-    }
-  },
+  "bg_layout_pip": "Picture-in-picture",
+  "bg_layout_split": "Split view",
+  "set_bg_pip_anchor": "Picture-in-picture position",
+  "set_bg_pip_anchor_desc": "Where the Sub Audio window sits inside the player",
+  "set_bg_pip_size": "Picture-in-picture size",
+  "set_bg_pip_size_desc": "Window size as a percent of the player area",
+  "set_bg_split_axis": "Split direction",
+  "set_bg_split_axis_desc": "Side by side or stacked",
+  "set_bg_split_primary": "Split size",
+  "set_bg_split_primary_desc": "Foreground share of the split; Sub Audio takes the rest",
+  "bg_pip_anchor_top_left": "Top left",
+  "bg_pip_anchor_top_center": "Top center",
+  "bg_pip_anchor_top_right": "Top right",
+  "bg_pip_anchor_center_left": "Center left",
+  "bg_pip_anchor_center": "Center",
+  "bg_pip_anchor_center_right": "Center right",
+  "bg_pip_anchor_bottom_left": "Bottom left",
+  "bg_pip_anchor_bottom_center": "Bottom center",
+  "bg_pip_anchor_bottom_right": "Bottom right",
+  "bg_split_axis_horizontal": "Side by side",
+  "bg_split_axis_vertical": "Stacked",
+  "bg_surface_show": "Show the Sub Audio picture",
+  "bg_surface_hide": "Hide the Sub Audio picture",
+  "bg_source_refresh_idle_body": "Sub Audio is not playing, so there is nothing to update now. Source changes apply the next time it starts.",
   "bg_mapping_missing_title": "Mapped file unavailable",
   "bg_mapping_missing_body": "The file saved for this mapped segment is missing or not scanned: {name}. Playing natural Sub Audio instead.",
   "@bg_mapping_missing_body": {
@@ -3572,59 +3456,15 @@
   },
   "bg_mapping_button": "Timeline mapping",
   "bg_ignore_saved_mapping": "Ignore saved mapping",
-  "bg_mapping_use": "Use mapping",
-  "bg_mapping_ignore_no_bg": "Ignore silent segments",
-  "bg_mapping_segment_play": "Play file",
-  "bg_mapping_segment_silence": "No Sub Audio",
-  "bg_mapping_range_warning": "This segment's duration ratio is outside the supported 0.5x–2.0x range — alignment may drift near the edges.",
-  "bg_editor_empty": "No mapped segments for this video yet. Add one to replace natural Sub Audio over a specific window.",
-  "bg_editor_add": "Add segment",
-  "bg_editor_current_bg": "Now playing",
-  "bg_editor_fg_range": "Video (A) window",
-  "bg_editor_bg_range": "Sub Audio (B) window",
-  "bg_editor_pick_fg": "Use video position",
-  "bg_editor_pick_bg": "Use Sub Audio position",
-  "bg_editor_bg_file": "Sub Audio file",
-  "bg_editor_no_bg_options": "No Sub Audio file available right now — start Sub Audio or refresh candidates first.",
-  "bg_editor_bad_range": "Invalid window — the end must be after the start.",
-  "bg_editor_conflict_title": "Overlapping mapped segment",
-  "bg_editor_conflict_body": "This window overlaps an existing segment. Choose how to resolve it:",
-  "bg_editor_keep_front": "Keep only the front part of the new window",
-  "bg_editor_keep_back": "Keep only the back part of the new window",
-  "bg_editor_overwrite": "Overwrite the overlapped existing segments",
-  "bg_editor_conflict_still": "That choice still overlaps — pick another one or cancel.",
-  "bg_segment_edit_title": "Adjust segment (A–B)",
-  "bg_segment_edit_frozen_hint": "Transport is locked while adjusting — playback stays paused until you save or cancel.",
-  "bg_segment_add_bg": "Add Sub Audio segment",
-  "bg_segment_add_silence": "Add silent segment",
   "bg_segment_need_bg": "No Sub Audio file is available right now. Start Sub Audio first, then add a segment.",
-  "bg_segment_conflict_title": "Overlapping segment",
-  "bg_segment_conflict_body": "This A–B span overlaps an existing segment. Choose how to resolve it:",
-  "bg_segment_conflict_overwrite": "Overwrite the overlapped segment",
-  "bg_segment_conflict_trim": "Remove the overlapped part of the new span",
-  "bg_segment_conflict_empty": "The span is fully covered by existing segments, so nothing would be saved.",
   "bg_segment_edit_no_span": "No adjustable span yet — the editor seeds one when Sub Audio is running.",
   "bg_segment_need_enabled": "Start Sub Audio first: the A–B editor adjusts the pairing between the video and its Sub Audio.",
   "bg_segment_no_bg": "No Sub Audio file",
-  "bg_segment_policy_title": "If the span overlaps an existing segment:",
-  "bg_segment_policy_block": "Block — do not create an overlap",
-  "bg_segment_policy_overwrite": "Overwrite the overlapped part (untouched segments stay)",
-  "bg_segment_policy_trim": "Discard this span's overlapped part (untouched segments stay)",
   "bg_segment_save_ok_title": "Saved",
-  "bg_segment_save_ok_body": "{count, plural, =1{Saved 1 segment.} other{Saved {count} segments.}}",
-  "@bg_segment_save_ok_body": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "bg_segment_save_fail_title": "Not saved",
   "bg_segment_save_missing_draft": "Nothing is being edited.",
   "bg_segment_save_no_fg": "The video is not ready yet (no duration).",
   "bg_segment_save_empty_span": "The A–B span is empty — drag A before B.",
-  "bg_segment_save_overlap_blocked": "The span overlaps an existing segment and the policy is set to block. Adjust the span or pick another policy.",
-  "bg_segment_save_fully_covered": "The span is fully covered by existing segments, so nothing is left to save.",
   "bg_segment_save_write_failed": "Writing the timeline failed.",
   "bg_segment_save_verify_failed": "The write could not be verified — the timeline could not be re-read.",
   "bg_segment_save_count_mismatch": "{expected, plural, =1{Expected 1 segment but saved {actual}.} other{Expected {expected} segments but saved {actual}.}}",
@@ -3730,9 +3570,6 @@
   "tag_system_reserved": "System tag",
   "tag_system_cannot_delete": "System tags cannot be deleted or renamed.",
 
-  "bg_align_edit_title": "Align Sub Audio",
-  "bg_align_fg_slider": "Video",
-  "bg_align_bg_slider": "Sub Audio",
   "bg_align_save": "Save alignment",
   "bg_align_exit_no_save": "Exit without saving",
   "bg_align_exit_discard_title": "Discard this alignment?",
@@ -3769,7 +3606,6 @@
     }
   },
   "bg_align_force_seek_confirm": "Continue",
-  "bg_align_locked_hint": "Editing: the pair is locked to the current files and seeks stay in step. Drag the P handle to move the whole A-B window.",
   "dlg_warn_bg_align_exit_title": "Discard align edit",
   "dlg_warn_bg_align_exit_desc": "Confirms exiting the align editor without saving the A–B window",
   "dlg_warn_bg_align_silence_title": "Silent (no file) save",
@@ -3830,7 +3666,6 @@
   "dlg_warn_dragdrop_scope_title": "Dropped-content scope notice",
   "dlg_warn_dragdrop_scope_desc": "Explains, the first time, that dropped files or folders outside the browse media scope were ignored",
 
-  "drop_zone_append_label": "Add to play queue",
   "drop_zone_head_label": "Queue start",
   "drop_zone_middle_label": "Add in current order",
   "drop_zone_tail_label": "Queue end",
@@ -3851,7 +3686,6 @@
   "fake_cut": "Virtual cut",
   "fake_cut_off": "Source (uncut)",
   "fake_cut_empty": "No .llc project for this video",
-  "fake_cut_loading": "Looking for .llc projects…",
   "fake_cut_unmatched_section": "Unmatched projects ({count})",
   "@fake_cut_unmatched_section": {
     "placeholders": {
@@ -3964,7 +3798,6 @@
       }
     }
   },
-  "fake_cut_sync_use": "Use this range",
   "fake_cut_subtitle_unsupported": "“{name}”: this subtitle format cannot be re-timed for a cut",
   "@fake_cut_subtitle_unsupported": {
     "placeholders": {
@@ -4007,5 +3840,8 @@
     }
   },
   "startup_failed_retry": "Retry",
-  "startup_failed_quit": "Quit"
+  "startup_failed_quit": "Quit",
+  "scn_tag_source_row_title": "Tag source",
+  "scn_tag_source_row_body": "This row is a tag collection: its members are managed in the tag library, not in a folder. Remove it here with the row's remove action if the scenario should stop using it."
 }
+

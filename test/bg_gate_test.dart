@@ -217,10 +217,16 @@ void main() {
     expect(store.state.controlTarget.name, 'foreground');
   });
 
-  test('cold load arms from startArmed (default on) but keeps the gate shut',
+  test('cold load arms only from an explicit startArmed but keeps the gate shut',
       () {
-    final armed = BackgroundPlaybackStore.normalizeLoaded(
+    final idle = BackgroundPlaybackStore.normalizeLoaded(
       const BackgroundPlaybackState(),
+    );
+    expect(idle.enabled, isFalse,
+        reason: 'nothing 副音-related runs at launch by default');
+
+    final armed = BackgroundPlaybackStore.normalizeLoaded(
+      const BackgroundPlaybackState(startArmed: true),
     );
     expect(armed.enabled, isTrue);
     expect(armed.gateOpen, isFalse,
@@ -289,11 +295,11 @@ void main() {
     expect(store.state.bgReactivateMode, BgReactivateMode.sameBg);
   });
 
-  test('startArmed defaults on and is settable', () async {
-    expect(store.state.startArmed, isTrue);
-
-    await store.setStartArmed(false);
+  test('startArmed defaults off and is settable', () async {
     expect(store.state.startArmed, isFalse);
+
+    await store.setStartArmed(true);
+    expect(store.state.startArmed, isTrue);
   });
 
   test('gate stop behavior defaults to pause and round-trips', () async {
@@ -359,16 +365,16 @@ void main() {
 
     store.openGate(mediaKey: 'fg');
 
-    expect(store.state.controlTarget, ControlTarget.background,
-        reason: 'activation follows 开启副音时先切换控制权 (default on)');
+    expect(store.state.controlTarget, ControlTarget.foreground,
+        reason: 'activation keeps the video controllable by default (ENG-7)');
     expect(store.state.displayTarget, ControlTarget.foreground,
         reason: 'activation never steals the picture');
 
-    await store.setAutoFocusControl(false);
+    await store.setAutoFocusControl(true);
     store.stopGate();
     store.openGate(mediaKey: 'fg');
-    expect(store.state.controlTarget, ControlTarget.foreground,
-        reason: 'auto-focus off keeps the video controllable on activation');
+    expect(store.state.controlTarget, ControlTarget.background,
+        reason: 'auto-focus on hands the controls over on activation');
   });
 
   test('stopGate drops any active mapped/silence session (统一退出)', () async {

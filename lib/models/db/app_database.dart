@@ -4,6 +4,8 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:iris/features/background_playback/model/db/tables/bg_mapping_segments_table.dart';
 import 'package:iris/features/background_playback/model/db/tables/bg_mappings_table.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/model/enum/background_sync_mode.dart';
 // Referenced by the generated `media_nodes.modified_at` converter (app_database.g.dart
 // is a part of this library, so the class must be imported HERE, not only in the
 // table file).
@@ -106,6 +108,8 @@ import 'package:iris/models/db/migration/v52_migration.dart';
 import 'package:iris/models/db/migration/v53_migration.dart';
 import 'package:iris/models/db/migration/v54_migration.dart';
 import 'package:iris/models/db/migration/v55_migration.dart';
+import 'package:iris/models/db/migration/v56_migration.dart';
+import 'package:iris/models/db/migration/v57_migration.dart';
 import 'package:iris/models/db/tables/app_meta_table.dart';
 import 'package:iris/models/db/tables/navigation_table.dart';
 import 'package:iris/models/db/tables/storage_table.dart';
@@ -197,7 +201,7 @@ class AppDatabase extends _$AppDatabase {
 
   /// Increment schema version whenever the database structure changes.
   @override
-  int get schemaVersion => 55;
+  int get schemaVersion => 57;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -427,6 +431,14 @@ class AppDatabase extends _$AppDatabase {
           if (from < 55) {
             await MigrationV55(this).run(m);
           }
+
+          if (from < 56) {
+            await MigrationV56(this).run(m);
+          }
+
+          if (from < 57) {
+            await MigrationV57(this).run(m);
+          }
         },
 
         /// Optional hook useful during development.
@@ -472,6 +484,10 @@ class AppDatabase extends _$AppDatabase {
     // normalized_name sort index). Fresh installs have an empty table, so the
     // backfill in `beforeOpen` is a no-op.
     await MigrationV53.createNaturalNameIndexes(this);
+    // v56 partial unique indexes for scenario sources (path rows vs tag rows).
+    // Fresh installs create the table from the current definition, so the
+    // indexes must be installed here as well.
+    await MigrationV56.createIndexes(this);
     // NOTE: no v43 call here. v43's indexes belong to the row tables v45 drops,
     // so a fresh install (and every upgraded one) has neither.
   }

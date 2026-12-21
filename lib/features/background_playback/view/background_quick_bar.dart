@@ -6,6 +6,7 @@ import 'package:iris/features/background_playback/engine/background_scope_logic.
 import 'package:iris/features/background_playback/hooks/use_foreground_scope_key.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
 import 'package:iris/features/background_playback/model/enum/bg_step_mode.dart';
+import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
 import 'package:iris/features/background_playback/model/enum/control_target.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/view/background_mapping_editor.dart';
@@ -111,7 +112,9 @@ class BackgroundQuickBar extends HookWidget {
     final offMediaKeys = bg.select(context, (s) => s.bgOffMediaKeys);
     final visible = bg.select(context, (s) => s.quickBarEnabled);
     final displayTarget = bg.select(context, (s) => s.displayTarget);
-    final controlTarget = bg.select(context, (s) => s.controlTarget);
+    final bgVideoLayout = bg.select(context, (s) => s.bgVideoLayout);
+    final showBgVideo = bg.select(context, (s) => s.showBgVideo);
+    final bool fullscreenLayout = bgVideoLayout == BgVideoLayout.fullscreen;
     final seekLink = bg.select(context, (s) => s.seekLink);
     final lockLevel = bg.select(context, (s) => s.lockLevel);
     final stepMode = bg.select(context, (s) => s.stepMode);
@@ -159,10 +162,17 @@ class BackgroundQuickBar extends HookWidget {
     );
     final bool live =
         bg.select(context, (s) => s.bgPairInEffect) && scopeApplied;
+    // The control-target button follows the UI TARGET, not audibility: while
+    // the pair is parked outside 作用范围 the bar still addresses it (queue,
+    // shuffle, projected slider) and the button must offer the way back.
     final bool bgIsControl =
-        live && controlTarget == ControlTarget.background;
-    final bool bgIsDisplayed =
-        live && displayTarget == ControlTarget.background;
+        bg.select(context, (s) => s.bgUiTarget) && !fakeCutActive;
+    final bool addressable =
+        bg.select(context, (s) => s.bgAddressable) && !fakeCutActive;
+    final bool bgIsDisplayed = live &&
+        (fullscreenLayout
+            ? displayTarget == ControlTarget.background
+            : showBgVideo);
     // The gate reads the ACTIVATION, never the transport: a user pause does not
     // cancel it, so the button keeps its active/stop state while bg sits paused.
     final bool gateActive = live;
@@ -213,25 +223,27 @@ class BackgroundQuickBar extends HookWidget {
             ? Icons.settings_remote_rounded
             : Icons.settings_input_component_rounded,
         active: bgIsControl,
-        enabled: live,
+        enabled: addressable,
         color: color,
         overlayColor: overlayColor,
         onPressed: () => bg.cycleTarget(),
       ),
-      // T0 — Which picture is shown (independent of the controls).
+      // T0 — The 副音 picture: fullscreen flips which picture is shown; pip /
+      // split keep the foreground picture and toggle the floating pane.
       _QuickButton(
-        tooltip: bgIsDisplayed ? t.bg_display_to_fg : t.bg_display_to_bg,
-        icon: bgIsDisplayed
-            ? Icons.smart_display_rounded
-            : Icons.smart_display_outlined,
+        tooltip: fullscreenLayout
+            ? (bgIsDisplayed ? t.bg_display_to_fg : t.bg_display_to_bg)
+            : (showBgVideo ? t.bg_surface_hide : t.bg_surface_show),
+        icon: fullscreenLayout
+            ? (bgIsDisplayed
+                ? Icons.smart_display_rounded
+                : Icons.smart_display_outlined)
+            : (showBgVideo ? Icons.visibility : Icons.visibility_off),
         active: bgIsDisplayed,
         enabled: live,
         color: color,
         overlayColor: overlayColor,
-        onPressed: () {
-          bg.setShowBgVideo(true);
-          bg.cycleDisplayTarget();
-        },
+        onPressed: () => bg.toggleBgPicture(),
       ),
       // T1 — 联动 (A) — active while linked. Pressing it while inactive
       // switches to linked; pressing it while ALREADY active cycles the

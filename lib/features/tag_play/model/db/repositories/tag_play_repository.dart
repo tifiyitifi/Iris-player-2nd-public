@@ -11,6 +11,7 @@ import 'package:iris/features/tag_play/services/tag_membership_revision.dart';
 import 'package:iris/models/db/app_database.dart';
 import 'package:iris/utils/logger.dart';
 import 'package:iris/utils/path_conv.dart';
+import 'package:uuid/uuid.dart';
 
 final _log = AreaKeyLog(LogKeys.tagPlay);
 
@@ -46,6 +47,7 @@ class TagPlayRepository {
     Duration? retention,
     Duration? resumeWindow,
     TagSystemKind? systemKind,
+    String? uuid,
   }) {
     return tagsDao.addTag(TagPlayTag(
       id: 0,
@@ -54,6 +56,11 @@ class TagPlayRepository {
       retention: retention,
       resumeWindow: resumeWindow,
       systemKind: systemKind,
+      createdAt: DateTime.now(),
+      // Local ids are not portable; scenario tag sources and the transfer
+      // round trip reference this value instead. An imported tag keeps the
+      // uuid from the export so existing references still resolve.
+      uuid: uuid ?? Uuid().v4(),
     ));
   }
 
@@ -62,7 +69,13 @@ class TagPlayRepository {
   /// rename, re-role or un-reserve them are refused (logged, no-op). Adopting
   /// a previously plain user tag as a reserved role (null → non-null) stays
   /// legal: [ensureReservedTags] relies on it.
-  Future<void> updateTag(TagPlayTag tag) async {
+  ///
+  /// The caller's [TagPlayTag] may be a STALE snapshot (a dialog opened
+  /// earlier): only the definition fields are taken from it. The portable
+  /// `uuid` is kept from the stored row unless [adoptUuid] is set (a transfer
+  /// import restoring an identity), and `membershipRevision` is never written
+  /// by an update at all (the DAO omits it).
+  Future<void> updateTag(TagPlayTag tag, {bool adoptUuid = false}) async {
     final existing = await tagsDao.getById(tag.id);
     if (existing == null) {
       _log.w('updateTag: missing tag id=${tag.id} — ignored');
@@ -83,7 +96,10 @@ class TagPlayRepository {
         return;
       }
     }
-    await tagsDao.updateTag(tag);
+    await tagsDao.updateTag(tag.copyWith(
+      uuid: adoptUuid ? tag.uuid : existing.uuid,
+      createdAt: tag.createdAt ?? existing.createdAt,
+    ));
   }
 
   /// Ensures the three system-reserved tags ([TagSystemKind.values]) exist
@@ -152,6 +168,12 @@ class TagPlayRepository {
       await membersDao.removeAllMembersOfTag(tagId);
       await viewStatesDao.deleteByTag(tagId);
       await tagsDao.deleteTag(tagId);
+      // A scenario may reference this tag as a source; the tag is gone, so
+      // the source would resolve to nothing forever. Drop it with the tag.
+      await db.customStatement(
+        'DELETE FROM scenario_sources WHERE tag_id = ?',
+        [tagId],
+      );
     });
     TagMembershipRevision.shared.bump(tagId);
     return true;
@@ -177,12 +199,15 @@ class TagPlayRepository {
     required List<String> pathSegments,
     DateTime? at,
   }) async {
-    await membersDao.addMember(
-      tagId: tagId,
-      storageId: storageId,
-      canonicalPath: canonicalDbPath(pathSegments.join('/')),
-      addedAt: at ?? DateTime.now(),
-    );
+    await db.transaction(() async {
+      await membersDao.addMember(
+        tagId: tagId,
+        storageId: storageId,
+        canonicalPath: canonicalDbPath(pathSegments.join('/')),
+        addedAt: at ?? DateTime.now(),
+      );
+      await tagsDao.bumpMembershipRevision(tagId);
+    });
     TagMembershipRevision.shared.bump(tagId);
   }
 
@@ -191,13 +216,26 @@ class TagPlayRepository {
     required String storageId,
     required List<String> pathSegments,
   }) async {
-    await membersDao.removeMember(
-      tagId: tagId,
-      storageId: storageId,
-      canonicalPath: canonicalDbPath(pathSegments.join('/')),
-    );
+    await db.transaction(() async {
+      await membersDao.removeMember(
+        tagId: tagId,
+        storageId: storageId,
+        canonicalPath: canonicalDbPath(pathSegments.join('/')),
+      );
+      await tagsDao.bumpMembershipRevision(tagId);
+    });
     TagMembershipRevision.shared.bump(tagId);
   }
+
+  /// Monotonic membership counter — part of the scenario definition signature
+  /// so add/remove/sweep invalidates a persisted queue generation everywhere.
+  Future<int> membershipRevisionOf(int tagId) async =>
+      (await tagsDao.getById(tagId))?.membershipRevision ?? 0;
+
+  /// Distinct storages currently holding members of [tagId]. The scenario
+  /// resolver expands one tag source into one segment per storage.
+  Future<List<String>> memberStorageIds(int tagId) =>
+      membersDao.distinctStorageIds(tagId);
 
   /// Raw members of [tagId] (newest first), WITHOUT expiry filtering.
   Future<List<TagPlayMember>> membersOf(int tagId) =>
@@ -353,6 +391,7 @@ class TagPlayRepository {
           if (gone > 0) {
             removed += gone;
             touched.add(tag.id);
+            await tagsDao.bumpMembershipRevision(tag.id);
           }
         }
       });
@@ -396,6 +435,7 @@ class TagPlayRepository {
     if (tagIds.isEmpty || canonicalKeys.isEmpty) return;
     await db.transaction(() async {
       for (final tagId in tagIds) {
+        var changed = false;
         for (final member in await membersDao.membersOf(tagId)) {
           if (!canonicalKeys.contains(member.mediaKey)) {
             await membersDao.removeMember(
@@ -403,8 +443,10 @@ class TagPlayRepository {
               storageId: member.storageId,
               canonicalPath: member.path,
             );
+            changed = true;
           }
         }
+        if (changed) await tagsDao.bumpMembershipRevision(tagId);
       }
     });
   }

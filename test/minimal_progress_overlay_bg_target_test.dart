@@ -80,7 +80,7 @@ void main() {
       bgSeekFloorLocalMs: 600000, // 10 min
       bgSeekCeilingLocalMs: 1200000, // 20 min
     ));
-    expect(bg.state.bgOwnsControls, isTrue);
+    expect(bg.state.bgTransportTarget, isTrue);
 
     // ── Phase A: display-only slider keeps the foreground range ──
     await tester.pumpWidget(_harness(const ControlBarSlider(disabled: true)));
@@ -117,3 +117,4 @@ void main() {
     usePlayerUiStore().updateIsShowControl(false);
   });
 }
+

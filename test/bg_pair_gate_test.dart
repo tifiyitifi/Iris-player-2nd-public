@@ -43,22 +43,24 @@ void main() {
     ));
   }
 
-  group('bgPairInEffect / bgOwnsControls / bgOwnsDisplay', () {
+  group('bgPairInEffect / bgTransportTarget / bgOwnsDisplay', () {
     test('an armed, in-gate, in-scope run owns both', () {
       armRun();
       final s = store.state;
       expect(s.bgPairInEffect, isTrue);
-      expect(s.bgOwnsControls, isTrue);
+      expect(s.bgTransportTarget, isTrue);
       expect(s.bgOwnsDisplay, isTrue);
     });
 
-    test('out of 作用范围 hands the controls AND the picture back', () {
+    test('out of 作用范围 silences the pair but keeps it addressable', () {
       armRun();
       store.setOutOfScope(true);
       final s = store.state;
       expect(s.bgPairInEffect, isFalse);
-      expect(s.bgOwnsControls, isFalse,
+      expect(s.bgTransportTarget, isFalse,
           reason: 'the bar must not drive a paused 副音 (original report)');
+      expect(s.bgUiTarget, isTrue,
+          reason: 'a parked pair stays the target: the controls stay usable');
       expect(s.bgOwnsDisplay, isFalse);
       // The routing PREFERENCE survives: returning to the anchor restores it
       // without the user re-picking a target.
@@ -71,11 +73,11 @@ void main() {
       store.pauseForScope();
       expect(store.state.bgOutOfScope, isTrue);
       expect(store.state.bgAutoPlay, isFalse);
-      expect(store.state.bgOwnsControls, isFalse);
+      expect(store.state.bgTransportTarget, isFalse);
 
       store.resumeForScope();
       expect(store.state.bgOutOfScope, isFalse);
-      expect(store.state.bgOwnsControls, isTrue);
+      expect(store.state.bgTransportTarget, isTrue);
     });
 
     test('an explicit activation clears every session stop', () async {
@@ -92,14 +94,14 @@ void main() {
       expect(s.bgOutOfScope, isFalse);
       expect(s.bgQueueEnded, isFalse);
       expect(s.bgExhausted, isFalse);
-      expect(s.bgOwnsControls, isTrue);
+      expect(s.bgTransportTarget, isTrue);
     });
 
     test('the stopRestoreFg terminal is not in effect', () {
       armRun();
       store.markBgExhausted();
       final s = store.state;
-      expect(s.bgOwnsControls, isFalse);
+      expect(s.bgTransportTarget, isFalse);
       expect(s.bgOwnsDisplay, isFalse);
       expect(s.bgPairInEffect, isFalse);
     });
@@ -112,14 +114,14 @@ void main() {
         currentIndex: 2,
         bgRepeat: Repeat.none,
       ));
-      expect(store.state.bgOwnsControls, isTrue);
+      expect(store.state.bgTransportTarget, isTrue);
 
       // Synchronous up to the in-window fast path: no DB is needed here.
       final moved = await store.step(forward: true);
       expect(moved, isFalse);
       expect(store.state.bgQueueEnded, isTrue);
       expect(store.state.bgAutoPlay, isFalse);
-      expect(store.state.bgOwnsControls, isFalse);
+      expect(store.state.bgTransportTarget, isFalse);
       expect(store.state.bgOwnsDisplay, isFalse);
       // The routing preference is intact for the next play.
       expect(store.state.controlTarget, ControlTarget.background);
@@ -140,7 +142,7 @@ void main() {
       // for a run that still has somewhere to go (the untaken branch `b`).
       expect(store.state.bgQueueEnded, isFalse,
           reason: 'a collision is a guard hit, not an exhausted list');
-      expect(store.state.bgOwnsControls, isTrue);
+      expect(store.state.bgTransportTarget, isTrue);
     });
 
     test('a collision under Repeat.all never latches it either', () async {
@@ -154,7 +156,7 @@ void main() {
       final moved = await store.step(forward: true, excludedKey: excluded);
       expect(moved, isFalse);
       expect(store.state.bgQueueEnded, isFalse);
-      expect(store.state.bgOwnsControls, isTrue,
+      expect(store.state.bgTransportTarget, isTrue,
           reason: 'looping onto the only entry is not the end of the list');
     });
 
@@ -170,7 +172,7 @@ void main() {
       // same hand-back as `step` applies.
       await store.openGate(stepForward: true, autoplay: false);
       expect(store.state.bgQueueEnded, isTrue);
-      expect(store.state.bgOwnsControls, isFalse);
+      expect(store.state.bgTransportTarget, isFalse);
     });
 
     test('a real play clears the latch', () {
@@ -179,7 +181,7 @@ void main() {
       expect(store.state.bgQueueEnded, isTrue);
       store.setPlaying(true);
       expect(store.state.bgQueueEnded, isFalse);
-      expect(store.state.bgOwnsControls, isTrue);
+      expect(store.state.bgTransportTarget, isTrue);
     });
 
     test('Repeat.all never latches it', () async {
@@ -189,7 +191,7 @@ void main() {
       final moved = await store.step(forward: true);
       expect(moved, isTrue);
       expect(store.state.bgQueueEnded, isFalse);
-      expect(store.state.bgOwnsControls, isTrue);
+      expect(store.state.bgTransportTarget, isTrue);
     });
   });
 
@@ -209,3 +211,4 @@ void main() {
     expect(const BackgroundPlaybackState().bgOutOfScope, isFalse);
   });
 }
+

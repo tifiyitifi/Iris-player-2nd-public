@@ -4,18 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:iris/features/background_playback/services/background_tag_pool.dart';
 import 'package:iris/features/tag_play/services/tag_membership_revision.dart';
 
-/// 副音-side view of "the candidate pool's inputs changed".
+/// 副音-side view of "the tag membership that feeds the queue changed".
 ///
-/// The pool IS the reserved 「副音备选」tag's view (see
-/// `resolveBackgroundCandidates`), so its only input is that tag's MEMBERSHIP: a
-/// membership write is drained from [TagMembershipRevision] and coalesced below
-/// into one bump of [revision]. Writes to other tags are filtered out by the
-/// relevance probe ([relevanceOfReservedBackgroundTag]).
+/// The reserved 「副音备选」tag is one SOURCE of the 副音 workspace's scenario
+/// (ADR 0025), so a membership write is drained from [TagMembershipRevision]
+/// and coalesced below into one bump of [revision]. Writes to other tags are
+/// filtered out by the relevance probe ([relevanceOfReservedBackgroundTag]).
 ///
-/// Bumping [revision] both re-keys the pool and tells a live run to reconcile
-/// its queue. A scenario SOURCE edit can no longer reach the pool: v49 retired
-/// the tag source kind, so the background workspace carries no sources at all
-/// (the old second input here).
+/// Bumping [revision] tells a live run to reconcile its queue. Scenario SOURCE
+/// edits reach the same observer through the scenario store's
+/// `sourceScanRevision` instead.
 ///
 /// Coalescing is mandatory here, not an optimisation: a settings import or a
 /// `+N` tag command writes members one row at a time, and resolving per row
@@ -50,8 +48,8 @@ class BgPoolRevision {
   static Future<bool> _alwaysRelevant(int _) async => true;
 
   /// The PRODUCTION relevance probe: only the reserved 「副音备选」tag's
-  /// membership can change the candidate pool, because that tag's view IS the
-  /// stream (see `resolveBackgroundCandidates`).
+  /// membership can change the 副音 queue, because that tag is one of the 副音
+  /// workspace's sources (ADR 0025).
   ///
   /// Without it every tag write in the app — a 收藏 tag, an unrelated
   /// collection's `+N` command, a settings import — re-resolved the whole

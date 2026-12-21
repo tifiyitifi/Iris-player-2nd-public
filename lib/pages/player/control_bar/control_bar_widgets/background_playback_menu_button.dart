@@ -5,6 +5,7 @@ import 'package:iris/features/background_playback/actions/background_playback_ac
 import 'package:iris/features/background_playback/background_playback_gate.dart';
 import 'package:iris/features/background_playback/model/enum/bg_apply_scope.dart';
 import 'package:iris/features/background_playback/model/enum/bg_seek_link.dart';
+import 'package:iris/features/background_playback/model/enum/bg_video_layout.dart';
 import 'package:iris/features/background_playback/model/enum/control_target.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/background_playback/services/current_foreground_media_key.dart';
@@ -54,10 +55,13 @@ List<PopupMenuEntry<Object>> buildBackgroundPlaybackMenuEntries({
   // run that is out of 作用范围, exhausted or has run off the end of its queue
   // must grey out the routing rows exactly like a closed gate — offering "切到
   // 副音" would hand the bar to a silent engine.
+  // The routing rows are enabled whenever the pair can be ADDRESSED - a
+  // parked (out-of-作用范围) pair included: the target split exists so the bar
+  // can stay on 副音 there, and the user must be able to switch back.
+  final bool addressable = bg.state.bgAddressable && !fakeCutActive;
   final bool livePair = bg.state.bgPairInEffect && !fakeCutActive;
   final BgApplyScope applyScope = bg.state.applyScope;
   final ControlTarget displayTarget = bg.state.displayTarget;
-  final ControlTarget controlTarget = bg.state.controlTarget;
   final bool quickBarEnabled = bg.state.quickBarEnabled;
   final PlayerControlGroup controlGroup = useControlGroupStore().state.group;
   final bool quickBarToggleEnabled =
@@ -68,8 +72,11 @@ List<PopupMenuEntry<Object>> buildBackgroundPlaybackMenuEntries({
   final bool keepWarmPlayer = bg.state.keepWarmPlayer;
   final double fgWindowZoom = bg.state.fgWindowZoom;
   final bool fgWindowPushBg = bg.state.fgWindowPushBg;
+  final BgVideoLayout videoLayout = bg.state.bgVideoLayout;
+  final bool showBgVideo = bg.state.showBgVideo;
+  final bool fullscreenLayout = videoLayout == BgVideoLayout.fullscreen;
 
-  final bool bgIsControl = livePair && controlTarget == ControlTarget.background;
+  final bool bgIsControl = bg.state.bgUiTarget;
   final bool bgIsDisplayed = livePair && displayTarget == ControlTarget.background;
 
   return <PopupMenuEntry<Object>>[
@@ -102,31 +109,38 @@ List<PopupMenuEntry<Object>> buildBackgroundPlaybackMenuEntries({
       ),
     ),
     const PopupMenuDivider(),
-    // 4) Which picture is shown (independent of the controls).
+    // 4) The 副音 picture. In fullscreen it flips WHICH picture (independent
+    // of the controls); pip/split always keep the foreground picture, so the
+    // row is a plain show/hide of the floating 副音 pane.
     PopupMenuItem<Object>(
       enabled: livePair,
       onTap: livePair
           ? () {
               showControl();
-              bg.setShowBgVideo(true);
-              bg.cycleDisplayTarget();
+              bg.toggleBgPicture();
             }
           : null,
       child: ListTile(
         mouseCursor: SystemMouseCursors.click,
         leading: Icon(
-          bgIsDisplayed
-              ? Icons.smart_display_rounded
-              : Icons.smart_display_outlined,
+          fullscreenLayout
+              ? (bgIsDisplayed
+                  ? Icons.smart_display_rounded
+                  : Icons.smart_display_outlined)
+              : (showBgVideo ? Icons.visibility : Icons.visibility_off),
           size: kMenuTileIconSizeTiny,
         ),
-        title: Text(bgIsDisplayed ? t.bg_display_to_fg : t.bg_display_to_bg),
+        title: Text(
+          fullscreenLayout
+              ? (bgIsDisplayed ? t.bg_display_to_fg : t.bg_display_to_bg)
+              : (showBgVideo ? t.bg_surface_hide : t.bg_surface_show),
+        ),
       ),
     ),
     // 5) Which runtime the shared controls drive.
     PopupMenuItem<Object>(
-      enabled: livePair,
-      onTap: livePair
+      enabled: addressable,
+      onTap: addressable
           ? () {
               showControl();
               bg.cycleTarget();

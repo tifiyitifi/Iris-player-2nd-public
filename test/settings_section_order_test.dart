@@ -45,6 +45,7 @@ void main() {
         'group_virtual_media',
         'group_background_playback',
         'group_desktop_tools',
+        'group_screenshots',
         'group_desktop_hover',
         'group_center_zone',
       ]);
@@ -81,6 +82,10 @@ void main() {
         'background_playback.allowSameFile',
         'background_playback.rateLock',
         'background_playback.videoLayout',
+        'background_playback.pipAnchor',
+        'background_playback.pipSizePercent',
+        'background_playback.splitAxis',
+        'background_playback.splitPrimaryPercent',
         'background_playback.alignDefault',
         'background_playback.ratioExplicitSave',
         'background_playback.seekLink',

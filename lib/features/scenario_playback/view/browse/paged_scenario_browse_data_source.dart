@@ -18,10 +18,16 @@ import 'package:iris/features/scenario_playback/model/domain/scenario_exclude_ru
 import 'package:iris/features/scenario_playback/model/enum/exclude_rule_kind.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_source_kind.dart';
 import 'package:iris/features/scenario_playback/actions/scenario_playback_actions.dart';
+import 'package:iris/features/scenario_playback/actions/scenario_surface_targets.dart';
+import 'package:iris/features/background_playback/services/bg_resolved_play.dart';
+import 'package:iris/features/scenario_playback/model/domain/scenario_surface_policy.dart';
 import 'package:iris/features/scenario_playback/playback/scenario_playback_provider.dart';
 import 'package:iris/features/scenario_playback/store/playback_scenario_store_state.dart';
 import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
+import 'package:iris/features/scenario_playback/view/sources/dialogs/add_tag_source_dialog.dart';
+import 'package:iris/features/tag_play/playback/tag_play_controller.dart';
 import 'package:iris/features/virtual_media/commands/vm_actions.dart';
 import 'package:iris/features/virtual_media/vm_gate.dart';
 import 'package:iris/features/windows/explorer/menu/explorer_reveal_action.dart';
@@ -114,6 +120,9 @@ class PagedScenarioBrowseDataSource
   /// storagedb / dock exit differs from a standalone popup.
   final VoidCallback? onExitAfterPlay;
 
+  /// Which playback instance this browse addresses (page-switch slots).
+  final ScenarioSurfaceTarget target;
+
   PagedScenarioBrowseDataSource({
     required this.scenarioId,
     this.initialStorageId,
@@ -121,6 +130,7 @@ class PagedScenarioBrowseDataSource
     this.restorePosition,
     this.queueOverride = false,
     this.onExitAfterPlay,
+    this.target = ScenarioSurfaceTarget.foreground,
   }) {
     _lastPageSize = _store.state.scenarioManagePageSize;
     _storeSub = _store.stream.listen((state) {
@@ -316,9 +326,9 @@ class PagedScenarioBrowseDataSource
     if (_storageId == null) {
       // Back at the storage list: return to Layer-1 and clear the browse seed.
       final s = useScenarioBrowserStore();
-      s.setBrowseSeed(storageId: null, path: null);
+      s.setBrowseSeed(storageId: null, path: null, target: target);
       if (queueOverride) {
-        s.setQueueOverrideMode(ScenarioBrowserMode.sources);
+        s.setQueueOverrideMode(ScenarioBrowserMode.sources, target);
       } else {
         s.setMode(ScenarioBrowserMode.sources);
       }
@@ -328,9 +338,9 @@ class PagedScenarioBrowseDataSource
       // At the seeded Layer-2 entry point: return DIRECTLY to the
       // source/exclude list (not up the whole path tree).
       final s = useScenarioBrowserStore();
-      s.setBrowseSeed(storageId: null, path: null);
+      s.setBrowseSeed(storageId: null, path: null, target: target);
       if (queueOverride) {
-        s.setQueueOverrideMode(ScenarioBrowserMode.sources);
+        s.setQueueOverrideMode(ScenarioBrowserMode.sources, target);
       } else {
         s.setMode(ScenarioBrowserMode.sources);
       }
@@ -358,9 +368,9 @@ class PagedScenarioBrowseDataSource
     if (index == 0) {
       // "Sources" crumb → back to the source/exclude list.
       final s = useScenarioBrowserStore();
-      s.setBrowseSeed(storageId: null, path: null);
+      s.setBrowseSeed(storageId: null, path: null, target: target);
       if (queueOverride) {
-        s.setQueueOverrideMode(ScenarioBrowserMode.sources);
+        s.setQueueOverrideMode(ScenarioBrowserMode.sources, target);
       } else {
         s.setMode(ScenarioBrowserMode.sources);
       }
@@ -369,9 +379,9 @@ class PagedScenarioBrowseDataSource
     if (_storageId == null || index > _crumbTail.length) return;
     // Reconstruct the internal path preserving its exact format (the DAO
     // matches parentPath exactly), then trim the crumb tail.
-    final target = _truncatePath(_parentPath, _baseSegmentCount + index);
-    if (target == null || target == _parentPath) return;
-    _parentPath = target;
+    final truncated = _truncatePath(_parentPath, _baseSegmentCount + index);
+    if (truncated == null || truncated == _parentPath) return;
+    _parentPath = truncated;
     _crumbTail = _crumbTail.sublist(0, index);
     await _loadDirectory(0, pageSize);
   }
@@ -407,6 +417,15 @@ class PagedScenarioBrowseDataSource
         enterDirectory(item.path, name: item.name);
         return true;
       case ScenarioBrowseItemKind.file:
+        // Playing a browse row normally starts foreground playback; a 副音
+        // surface has that capability closed (ADR 0034) and only uses browse to
+        // add rows. A file row is still a play action there: it lands on the
+        // 副音 runtime instead of dying silently in the capability check.
+        if (target != ScenarioSurfaceTarget.background &&
+            !policyFor(target)
+                .allows(ScenarioSurfaceCapability.setAsActiveForeground)) {
+          return true;
+        }
         _playBrowseMedia(scenario, item);
         return true;
     }
@@ -424,6 +443,12 @@ class PagedScenarioBrowseDataSource
     );
     if (resolved == null) return;
     if (!scenario.mounted) return;
+    if (target == ScenarioSurfaceTarget.background) {
+      // A 副音 row belongs to the 副音 runtime; the foreground action would
+      // override the playing workspace (ADR 0034/0036).
+      await playBgResolvedItem(scenario, resolved);
+      return;
+    }
     await ScenarioPlaybackActions.playResolvedItem(
       scenario,
       store: _store,
@@ -495,20 +520,40 @@ class PagedScenarioBrowseDataSource
     return <PageAction>[
       // Play the scenario currently being managed (SystemPlaying / saved /
       // entry workspace). Direct when it is the live workspace, else Override.
-      PageAction(
-        icon: const Icon(Icons.play_arrow_rounded, size: 18),
-        label: getLocalizations(context).play,
-        onPressed: () => ScenarioPlaybackActions.playManagedScenario(
-          context,
-          scenarioId: scenarioId,
-          onExitAfterPlay: onExitAfterPlay,
+      // Closed for 副音: it would replace the foreground playback.
+      if (policyFor(target)
+          .allows(ScenarioSurfaceCapability.setAsActiveForeground))
+        PageAction(
+          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+          label: getLocalizations(context).play,
+          onPressed: () => ScenarioPlaybackActions.playManagedScenario(
+            context,
+            scenarioId: scenarioId,
+            onExitAfterPlay: onExitAfterPlay,
+          ),
         ),
-      ),
       // F-001: unconditional search entry (root / storage level / concrete dir).
       PageAction(
         icon: const Icon(Icons.search, size: 18),
         label: getLocalizations(context).browse_search,
         onPressed: () => _openSearch(context),
+      ),
+      // Tag as a whole-tag source (hidden when tag_play is unavailable).
+      PageAction(
+        icon: const Icon(Icons.sell_rounded, size: 18),
+        label: getLocalizations(context).tag_lib_add_as_source,
+        onPressed: TagPlayGate.enabled
+            ? () async {
+                final tag = await showTagSourcePickerDialog(context);
+                if (tag == null) return;
+                await _store.addTagSourceFor(
+                  scenarioId,
+                  tagId: tag.id,
+                  tagUuid: tag.uuid,
+                );
+                await _signalDefinitionChanged();
+              }
+            : null,
       ),
     ];
   }
@@ -522,17 +567,18 @@ class PagedScenarioBrowseDataSource
     final explicitItems = await _store.getExplicitItems(scenarioId);
     final searchSources = <SearchSource>[
       for (final s in sources)
-        SearchSource(
-          storageId: s.storageId,
-          path: s.path.isEmpty ? null : s.path,
-          // See paged_scenario_media_data_source: an empty-path folder source
-          // must keep its recursion flag, not collapse to whole-storage.
-          kind: s.sourceKind == ScenarioSourceKind.file
-              ? MediaSourceKind.file
-              : MediaSourceKind.directory,
-          recursive: s.recursive,
-          scenarioSourceId: s.id,
-        ),
+        if (s.sourceKind != ScenarioSourceKind.tagMembers)
+          SearchSource(
+            storageId: s.storageId,
+            path: s.path.isEmpty ? null : s.path,
+            // See paged_scenario_media_data_source: an empty-path folder source
+            // must keep its recursion flag, not collapse to whole-storage.
+            kind: s.sourceKind == ScenarioSourceKind.file
+                ? MediaSourceKind.file
+                : MediaSourceKind.directory,
+            recursive: s.recursive,
+            scenarioSourceId: s.id,
+          ),
     ];
     final searchContext = SearchContext(
       entryContext: SearchEntryContext.scenarioBrowse,
@@ -561,7 +607,7 @@ class PagedScenarioBrowseDataSource
     );
     final b = useScenarioBrowserStore();
     if (queueOverride) {
-      b.setQueueOverrideMode(ScenarioBrowserMode.search);
+      b.setQueueOverrideMode(ScenarioBrowserMode.search, target);
     } else {
       b.setMode(ScenarioBrowserMode.search);
     }
@@ -663,7 +709,8 @@ class PagedScenarioBrowseDataSource
   // ── Actions ──
 
   Future<void> _setDirectoryAsSource(String path) async {
-    await _store.addSource(
+    await _store.addSourceFor(
+      scenarioId,
       storageId: _storageId ?? '',
       path: path,
       recursive: true,
@@ -673,7 +720,8 @@ class PagedScenarioBrowseDataSource
 
   Future<void> _excludeDirectory(String path) async {
     if (_storageId == null) return;
-    await _store.addExcludeRule(
+    await _store.addExcludeRuleFor(
+      scenarioId,
       ScenarioExcludeRule(
         id: 0,
         scenarioId: scenarioId,
@@ -696,7 +744,8 @@ class PagedScenarioBrowseDataSource
   }
 
   Future<void> _excludeMedia(ScenarioBrowseItem item) async {
-    await _store.addExcludeRule(
+    await _store.addExcludeRuleFor(
+      scenarioId,
       ScenarioExcludeRule(
         id: 0,
         scenarioId: scenarioId,

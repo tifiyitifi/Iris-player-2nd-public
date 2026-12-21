@@ -45,8 +45,9 @@ void main() {
       expect(resolve(standDown: true, fgJump: true), BgMirrorAction.none);
     });
 
-    test('a settled sample re-anchors the fixed offset', () {
-      expect(resolve(), BgMirrorAction.anchor);
+    test('a settled sample never re-anchors once the offset is ready', () {
+      // Event-level sync (ADR 0028): ticks keep the pair's own clocks.
+      expect(resolve(), BgMirrorAction.none);
     });
 
     test('ambiguous (both moved) samples re-anchor', () {
@@ -129,8 +130,8 @@ void main() {
         resolve(fgJump: true, bgIsMaster: true, fgSystemSeekLanding: true),
         BgMirrorAction.stayFg,
       );
-      // Sample 3: settled, offset re-anchored, nothing moves again.
-      expect(resolve(bgIsMaster: true), BgMirrorAction.anchor);
+      // Sample 3: settled, nothing moves again (the offset is already ready).
+      expect(resolve(bgIsMaster: true), BgMirrorAction.none);
     });
   });
 

@@ -110,7 +110,7 @@ void main() {
       host: '192.168.1.*',
       resolvedHosts: const <String>['192.168.1.7'],
       basePath: const <String>['/'],
-      port: '5005',
+      port: '8080',
       username: 'alice',
       password: 'secret',
       https: false,
@@ -133,7 +133,7 @@ void main() {
       host: '192.168.*.*',
       resolvedHosts: const <String>['192.168.1.7'],
       basePath: const <String>['/media'],
-      port: '5005',
+      port: '8080',
       username: 'alice',
       password: '',
       https: false,
@@ -146,7 +146,7 @@ void main() {
     // Everything except the password is pre-filled, so the user only retypes
     // that — the wildcard/DHCP resolved-host cache survives the re-auth.
     expect(find.text('192.168.*.*'), findsOneWidget);
-    expect(find.text('5005'), findsOneWidget);
+    expect(find.text('8080'), findsOneWidget);
     expect(find.text('alice'), findsOneWidget);
     expect(find.text('/media'), findsOneWidget);
     // Save is gated on a successful connection test, so an empty password can

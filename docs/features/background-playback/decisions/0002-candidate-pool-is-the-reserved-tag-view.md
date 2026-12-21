@@ -3,7 +3,7 @@
 - Date: 2026-10-11
 - Status: accepted
 - Private history: `82784a89`, `6afffc08`, `d396ea47`, `e5c50ca8`
-- Superseded by: none
+- Superseded by: 0025 (the tag-view-only source rule; the no-VM-merge rule stands)
 
 ## Context
 

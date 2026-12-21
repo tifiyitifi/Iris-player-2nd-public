@@ -2329,6 +2329,55 @@ void main() {
       expect(persisted.sortDirection, SortDirection.asc);
     });
 
+    test('resolvePageFor applies an order/seed override on the index path',
+        () async {
+      await seedMedia([
+        for (var i = 0; i < 20; i++)
+          ('st1', 'A/f${i.toString().padLeft(2, '0')}.mp4'),
+      ]);
+      final id = await newScenario();
+      await DbModule.scenarioRepo.addSource(
+          scenarioId: id, storageId: 'st1', path: 'A', recursive: true);
+      // Build the derived index: the override must ride the indexed read, not
+      // silently fall back to the legacy walk.
+      expect(await store.ensureQueueIndex(id), greaterThan(0));
+
+      const seed = 424242;
+      final overridden = await store.resolvePageFor(
+        id,
+        page: 1,
+        pageSize: 5,
+        order: PlaybackOrder.shuffled,
+        shuffleSeed: seed,
+      );
+      // The indexed read itself honors the same view override: 副音 pages a
+      // shuffled queue without materializing the stream.
+      final direct = await store.resolvePageIndexed(
+        id,
+        page: 1,
+        pageSize: 5,
+        order: PlaybackOrder.shuffled,
+        shuffleSeed: seed,
+      );
+      expect(direct.items.map((e) => e.mediaKey).toList(),
+          overridden.items.map((e) => e.mediaKey).toList());
+
+      // Persist the same view; the override and the persisted page must agree.
+      final scenario = await store.getScenario(id);
+      await DbModule.scenarioRepo.updateScenario(
+          scenario!.copyWith(order: PlaybackOrder.shuffled));
+      final state = await store.getState(id);
+      await DbModule.scenarioRepo
+          .updateState(state!.copyWith(shuffleSeed: seed));
+      final persisted = await store.resolvePageFor(id, page: 1, pageSize: 5);
+
+      expect(overridden.totalItems, persisted.totalItems);
+      expect(overridden.items, isNotEmpty);
+      expect(overridden.items.map((e) => e.mediaKey).toList(),
+          persisted.items.map((e) => e.mediaKey).toList(),
+          reason: 'an order/seed override is the same view as the persisted one');
+    });
+
     test('overrideWorkspace installs source config and syncs the mirror',
         () async {
       final sys = await store.ensureSystemPlayingScenario();
@@ -2446,9 +2495,9 @@ void main() {
         () async {
       final source = await repo.createScenario(name: 'Src');
       final target = await repo.createScenario(name: 'Tgt');
-      // The scenario_sources table UNIQUE(scenario_id, storage_id, path)
-      // constraint (no recursive in the key) means only ONE source per path can
-      // exist — recursive is a property of that single row.
+      // The scenario_sources business key is (scenario_id, storage_id, path)
+      // (a partial unique index since v56; no recursive in the key), so only
+      // ONE source per path can exist — recursive is a property of that row.
       await repo.addSource(
           scenarioId: source.id, storageId: 'st1', path: 'A', recursive: true);
       await repo.addSource(

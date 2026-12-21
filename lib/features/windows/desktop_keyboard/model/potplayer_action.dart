@@ -130,14 +130,19 @@ enum PotPlayerAction {
   // reordered): keybind overrides persist by NAME.
   toggleControlTarget,
 
-  // ── Strict (exact-landing) relative steps ──
-  // Alt+←/→ is a FIXED one-second fine step (LosslessCut patch parity);
-  // Alt+Shift+←/→ reuses the user's configured ←/→ step. Both land exactly on
-  // the requested time instead of a keyframe, so they cost a precise decode
-  // (see seek_tuning.dart). Appended (never reordered): keybind overrides
-  // persist by NAME.
-  fineSeekBackward,
-  fineSeekForward,
+  // ── Strict (exact-landing) relative step ──
+  // Alt+←/→ jumps by the user's configured ←/→ step and lands exactly on the
+  // requested time instead of a keyframe, so it costs a precise decode (see
+  // seek_tuning.dart). Named "strict" because the landing, not the size, is
+  // what differs from the keyframe tiers; the default has no Alt+Shift chord.
+  // Appended (never reordered): keybind overrides persist by NAME.
   strictSeekBackward,
   strictSeekForward,
+
+  // ── Picture adjustment panel (desktop, Alt+V) ──
+  // PotPlayer has no combined panel: it binds Ctrl+Z / Ctrl+P to the flips
+  // themselves and Alt+K to the rotation options. Those keys stay free here
+  // for parity; Alt+V opens IRIS's panel. Appended (never reordered): keybind
+  // overrides persist by NAME.
+  videoTransformPanel,
 }

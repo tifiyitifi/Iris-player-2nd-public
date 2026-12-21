@@ -86,7 +86,7 @@ void main() {
   });
 
   test('applyToCurrent is a no-op while 副音 is off', () async {
-    // A cold load now arms the run (startArmed default on) — force it off.
+    // The feature may have been left on by an earlier case: force it off.
     await store.disable();
     expect(store.state.enabled, isFalse);
     store.applyToCurrent('a');

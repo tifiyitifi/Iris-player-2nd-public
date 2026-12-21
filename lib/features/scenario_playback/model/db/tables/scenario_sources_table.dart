@@ -29,11 +29,15 @@ class ScenarioSourcesTable extends Table {
   /// Head/tail pinning used only by the custom order mode; NULL = middle.
   TextColumn get placement => textEnum<ScenarioPlacement>().nullable()();
 
+  /// Tag identity for the `tagMembers` source kind. Path sources leave both
+  /// NULL. [tagUuid] is the portable identity; [tagId] is the local cache.
+  IntColumn get tagId => integer().nullable()();
+
+  TextColumn get tagUuid => text().nullable()();
+
   DateTimeColumn get createdAt => dateTime().nullable()();
 
-  @override
-  List<String> get customConstraints => [
-        // The business key is (scenario, storage, path).
-        'UNIQUE(scenario_id, storage_id, path)',
-      ];
+  // No table-level UNIQUE here: path sources and tag sources have different
+  // business keys. v56 recreates the table and installs two partial unique
+  // indexes (path rows: scenario+storage+path; tag rows: scenario+tag_id).
 }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/background_playback/services/bg_seek_window.dart';
+import 'package:iris/features/background_playback/view/bg_projected_slider.dart';
 import 'package:iris/features/background_playback/services/bg_vm_visibility.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/control_group/domain/center_zone.dart';
@@ -173,14 +174,22 @@ class ControlBarCircleSlider extends HookWidget {
       ),
     );
 
+    // The parked projection, slider-local: it replaces the DISPLAYED axis and
+    // the seek surface only (see `useBgProjectedSliderView`).
+    final projected = useBgProjectedSliderView(context, enabled: !disabled);
+    final Duration position = projected?.position ?? progress.position;
+    final Duration duration = projected?.duration ?? progress.duration;
+    final Duration buffer = projected?.buffer ?? progress.buffer;
+
     final play = context.read<MediaPlayer>().play;
     final pause = context.read<MediaPlayer>().pause;
-    final seek = context.read<MediaPlayer>().seek;
+    final seek = projected?.seek ?? context.read<MediaPlayer>().seek;
     // Release-at-the-end commits through the explicit "finish this item" seek so
     // it may land ON `duration` and advance; every live tick and tap stays inside
     // the tail guard.
     final circlePlayer = context.read<MediaPlayer>();
-    final finishSeek = circlePlayer.finishSeek ?? circlePlayer.seek;
+    final finishSeek =
+        projected?.finishSeek ?? circlePlayer.finishSeek ?? circlePlayer.seek;
     // Live drag seeks are throttled to one per 120ms, the same contract as the
     // ring dial (an unthrottled per-pointer-event seek floods the backend).
     final seekThrottle =
@@ -191,13 +200,19 @@ class ControlBarCircleSlider extends HookWidget {
     // the foreground's VM arcs must not decorate the bg circle.
     final vmItemRaw = useVmPlaybackStore().select(context, (s) => s.item);
     final bgStore = useBackgroundPlaybackStore();
-    final bgIsControl =
-        bgStore.select(context, (s) => s.bgOwnsControls);
+    // The VM marks follow the UI target (bg is a real single file), while the
+    // seek window is engine-file-local and only applies while the published
+    // view IS the engine (a parked pair's window would clamp the wrong file).
+    final bgIsUiTarget =
+        bgStore.select(context, (s) => s.bgUiTarget);
+    final bgIsTransportTarget =
+        bgStore.select(context, (s) => s.bgTransportTarget);
     final int? bgSeekFloorMs =
         bgStore.select(context, (s) => s.bgSeekFloorLocalMs);
     final int? bgSeekCeilingMs =
         bgStore.select(context, (s) => s.bgSeekCeilingLocalMs);
-    final vmItem = vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsControl);
+    final vmItem =
+        vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsUiTarget);
     final vmMarks = useMemoized(() => computeVmScrubberMarks(vmItem), [vmItem]);
     // Boundary ticks, user-tinted (opaque white default) with per-side
     // extent from `vmMarkTickExtent` (7px default, 0 = flush).
@@ -207,12 +222,12 @@ class ControlBarCircleSlider extends HookWidget {
         useAppStore().select(context, (s) => s.vmMarkTickExtent);
 
     final double max =
-        progress.duration.inMilliseconds.toDouble().clamp(1, double.infinity);
+        duration.inMilliseconds.toDouble().clamp(1, double.infinity);
     // 仅当前 + 高同步 bg playable window. The circle maps the whole file, so the
     // unreachable part is clamped on commit and marked (dim + radial ticks).
-    final BgSeekWindow? bgWindow = bgIsControl
+    final BgSeekWindow? bgWindow = bgIsTransportTarget
         ? resolveBgSeekWindow(
-            duration: progress.duration,
+            duration: duration,
             floorMs: bgSeekFloorMs,
             ceilingMs: bgSeekCeilingMs,
           )
@@ -220,16 +235,16 @@ class ControlBarCircleSlider extends HookWidget {
     double clampToWindow(double ms) =>
         bgWindow == null ? ms : clampBgSeekMs(bgWindow, ms.toInt()).toDouble();
     final double positionValue = clampToWindow(
-        progress.position.inMilliseconds.toDouble().clamp(0.0, max));
+        position.inMilliseconds.toDouble().clamp(0.0, max));
     final double bufferValue =
-        progress.buffer.inMilliseconds.toDouble().clamp(0.0, max);
+        buffer.inMilliseconds.toDouble().clamp(0.0, max);
 
     // B-scheme dual time: total rows keep the legacy sizes, sub rows render
     // smaller/dimmer underneath. Collapses to the legacy two rows when no
     // VM session (or a single-segment merge) is active. Labels use the
     // sync-aligned display values; the ring geometry keeps raw ms.
     final vmSync = useAppStore().select(context, (s) => s.vmDualTimeSync);
-    final vmDual = VmDualTime.resolve(vmItem, progress.position.inMilliseconds,
+    final vmDual = VmDualTime.resolve(vmItem, position.inMilliseconds,
         sync: vmSync);
     final Duration vmTotalPos =
         Duration(milliseconds: vmDual.displayVirtualMs);
@@ -368,7 +383,7 @@ class ControlBarCircleSlider extends HookWidget {
               final String centerCurrent =
                   formatDurationToMinutes(vmTotalPos);
               final String centerTotal =
-                  formatDurationToMinutes(progress.duration);
+                  formatDurationToMinutes(duration);
               final String? centerSubCurrent = vmSubPos == null
                   ? null
                   : formatDurationToMinutes(vmSubPos);
@@ -415,7 +430,9 @@ class ControlBarCircleSlider extends HookWidget {
                               '${(local - center).distance.toStringAsFixed(1)} '
                               'radius=${radius.toStringAsFixed(1)} '
                               'tol=$hitTolerance value=$positionValue');
-                          pause();
+                          // A projected drag commits to 副音: never pause the
+                          // foreground for it.
+                          if (projected == null) pause();
                         },
                   onPanEnd: disabled
                       ? null
@@ -423,8 +440,13 @@ class ControlBarCircleSlider extends HookWidget {
                           // 放行 onPanEnd：快速拉到 100% 后抬手可进下一首（仅拖时驻留可回拖）
                           // 阈值 99% 即视为有意到头，避免需像素级精确到 max
                           final double raw = lastRawRef.value;
-                          final int durationMs = progress.duration.inMilliseconds;
-                          if (isSeekReleaseFinish(raw.toInt(), durationMs)) {
+                          final int durationMs = duration.inMilliseconds;
+                          if (projected != null) {
+                            // The projected release always commits through its
+                            // one-shot (the live ticks only previewed).
+                            await finishSeek(
+                                Duration(milliseconds: clampToWindow(raw).toInt()));
+                          } else if (isSeekReleaseFinish(raw.toInt(), durationMs)) {
                             // Clamped into the 仅当前 window: reaching the fg
                             // 100% must never roll the next episode. Through
                             // finishSeek: this release MAY land ON the end.
@@ -440,7 +462,7 @@ class ControlBarCircleSlider extends HookWidget {
                                       Duration(
                                           milliseconds:
                                               lastValueRef.value.toInt()),
-                                      progress.duration,
+                                      duration,
                                     ).inMilliseconds
                                         .toDouble())
                                     .toInt()));
@@ -448,7 +470,7 @@ class ControlBarCircleSlider extends HookWidget {
                           _dialLog.d('[circle-drag] end raw=$raw '
                               'committed=${lastValueRef.value} '
                               'autoPlay=$autoPlay');
-                          if (autoPlay) play();
+                          if (projected == null && autoPlay) play();
                           useScrubDragStore()
                               .endSeek(ScrubOwners.circleSlider);
                         },
@@ -464,7 +486,7 @@ class ControlBarCircleSlider extends HookWidget {
                     final newValue = clampToWindow(PhoneRingDialMath
                         .clampSeekTarget(
                       Duration(milliseconds: rawValue.toInt()),
-                      progress.duration,
+                      duration,
                     ).inMilliseconds.toDouble());
 
                     if (newValue != lastValueRef.value) {
@@ -486,6 +508,9 @@ class ControlBarCircleSlider extends HookWidget {
                       ? null
                       : () {
                           _dialLog.d('[circle-drag] cancel');
+                          // An uncommitted preview must not keep owning the
+                          // thumb (only a release commits).
+                          projected?.cancelSeek();
                           useScrubDragStore()
                               .endSeek(ScrubOwners.circleSlider);
                         },
@@ -533,14 +558,23 @@ class ControlBarCircleSlider extends HookWidget {
                           // through the end guard too: a tap on the arc
                           // end must not jump to the next media either, and the
                           // 仅当前 window caps where the seek may land.
-                          seek(Duration(
+                          final target = Duration(
                             milliseconds: clampToWindow(
                               PhoneRingDialMath.clampSeekTarget(
                                 Duration(milliseconds: newValue.toInt()),
-                                progress.duration,
+                                duration,
                               ).inMilliseconds.toDouble(),
                             ).toInt(),
-                          ));
+                          );
+                          // The projection axis only PREVIEWS through `seek`;
+                          // a tap is a one-shot commit, so it must go through
+                          // the lock target like a release, or the thumb
+                          // latches on a landing that was never applied.
+                          if (projected != null) {
+                            finishSeek(target);
+                          } else {
+                            seek(target);
+                          }
                         },
                   child: CustomPaint(
                     painter: _CircleSliderPainter(
@@ -831,3 +865,4 @@ class _CircleSliderPainter extends CustomPainter {
   @override
   bool shouldRepaint(_) => true;
 }
+

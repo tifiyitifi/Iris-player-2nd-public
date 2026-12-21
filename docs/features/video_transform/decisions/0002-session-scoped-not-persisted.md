@@ -1,6 +1,7 @@
 # 0002 - Picture adjustment is session-scoped, not persisted
 
 - Status: accepted
+- Superseded by: 0010 (the runtime-only part still holds)
 - Date: 2026-11-22
 
 ## Context

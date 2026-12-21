@@ -80,15 +80,15 @@ final Map<GestureIntent, GestureLayout> defaultGestureLayouts = {
   GestureIntent.doubleTap: layout(
     GestureIntent.doubleTap,
     [
-      r(kGridTagTopLeft, seekB),
+      r(kGridTagTopLeft, seekB, tapGuard: true),
       r(kGridTagTopCenter, playPause),
-      r(kGridTagTopRight, seekF),
-      r(kGridMidLeft, seekB),
+      r(kGridTagTopRight, seekF, tapGuard: true),
+      r(kGridMidLeft, seekB, tapGuard: true),
       r(kGridMidCenter, playPause),
-      r(kGridMidRight, seekF),
-      r(kGridBotLeft, seekB),
+      r(kGridMidRight, seekF, tapGuard: true),
+      r(kGridBotLeft, seekB, tapGuard: true),
       r(kGridBotCenter, openTags),
-      r(kGridBotRight, seekF),
+      r(kGridBotRight, seekF, tapGuard: true),
     ],
   ),
   GestureIntent.panHorizontal: layout(

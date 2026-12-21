@@ -1,4 +1,6 @@
 import 'package:drift/drift.dart';
+import 'package:iris/features/background_playback/model/enum/background_source_mode.dart';
+import 'package:iris/features/background_playback/model/enum/background_sync_mode.dart';
 import 'package:iris/features/scenario_playback/model/enum/duplicate_policy.dart';
 import 'package:iris/features/scenario_playback/model/enum/playback_order.dart';
 import 'package:iris/features/scenario_playback/model/enum/scenario_kind.dart';
@@ -42,6 +44,15 @@ class ScenariosTable extends Table {
   TextColumn get duplicatePolicy => textEnum<DuplicatePolicy>().nullable()();
 
   TextColumn get repeatMode => textEnum<Repeat>().nullable()();
+
+  /// 副音 source-maintenance mode (ADR 0033). Null = the product default
+  /// (reserved tag + foreground mirror). Only meaningful on background rows.
+  TextColumn get backgroundSourceMode =>
+      textEnum<BackgroundSourceMode>().nullable()();
+
+  /// 副音 sync cadence (ADR 0033). Null = automatic.
+  TextColumn get backgroundSyncMode =>
+      textEnum<BackgroundSyncMode>().nullable()();
 
   /// True when the queue groups by source and sorts each source by
   /// (parentPath, sortField, name). Defaults to false (D5/D6); every writer sets

@@ -270,6 +270,22 @@ void main() {
         expect(_output(result), contains('warning:'));
       });
 
+      test('warns about a private address in a fixture without failing', () {
+        // The address is a generic example, so it is kept; the warning asks
+        // the author to confirm that the names after it are not real.
+        final address = '192' '.168.1.4:8090';
+        Directory('${repo.path}/test').createSync();
+        File('${repo.path}/test/fixture_test.dart').writeAsStringSync(
+          "const uri = 'http://$address/samples/a.mp4';\n",
+        );
+        _runGit(repo.path, <String>['add', 'test/fixture_test.dart']);
+
+        final result = _runCheck(repo.path);
+
+        expect(result.exitCode, 0, reason: _output(result));
+        expect(_output(result), contains('private address'));
+      });
+
       test('rejects a local data file by name', () {
         File('${repo.path}/a.sqlite').writeAsStringSync('x\n');
         _runGit(repo.path, <String>['add', 'a.sqlite']);

@@ -13,6 +13,8 @@ extension ScenarioSourceAdapter on ScenarioSource {
       path: row.path,
       recursive: row.recursive,
       sourceKind: row.sourceKind ?? ScenarioSourceKind.folder,
+      tagId: row.tagId,
+      tagUuid: row.tagUuid,
       sortOrder: row.sortOrder,
       placement: row.placement,
       createdAt: row.createdAt,
@@ -28,6 +30,8 @@ extension ScenarioSourceAdapter on ScenarioSource {
       path: Value(canonicalDbPath(path)), // unified canonical form
       recursive: Value(recursive),
       sourceKind: Value(sourceKind),
+      tagId: Value(tagId),
+      tagUuid: Value(tagUuid),
       sortOrder: Value(sortOrder),
       placement: Value(placement),
       createdAt: Value(createdAt),

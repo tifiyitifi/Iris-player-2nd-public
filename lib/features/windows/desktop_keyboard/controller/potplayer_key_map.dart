@@ -94,19 +94,17 @@ final Map<KeyCombo, PotPlayerAction> kPotPlayerKeyMap =
   KeyCombo(LogicalKeyboardKey.arrowRight, ctrl: true, alt: true):
       PotPlayerAction.hugeSeekForward,
 
-  // ── Strict (exact-landing) steps ──
-  // LosslessCut patch parity: Alt+left/right is a FIXED one-second fine step;
-  // Alt+Shift+left/right uses the user's configured ←/→ step. Neither is in
-  // PotPlayer's default table, so both slots were free. Ctrl+Alt stays on the
-  // huge tier above. Exact landing means a precise decode per press (see
+  // ── Strict (exact-landing) step ──
+  // Alt+left/right takes the user's configured ←/→ step (AppState.
+  // seekStepSeconds, 5s by default) but lands EXACTLY instead of on a keyframe.
+  // It is not in PotPlayer's default table, and Ctrl+Alt stays on the huge tier
+  // above. Alt+Shift+left/right is deliberately left UNBOUND in the default
+  // table: the slot stays free for the user, and an exact step has one obvious
+  // chord. Exact landing means a precise decode per press (see
   // seek_tuning.dart) — the deliberate trade for frame-accurate trimming.
   KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true):
-      PotPlayerAction.fineSeekBackward,
-  KeyCombo(LogicalKeyboardKey.arrowRight, alt: true):
-      PotPlayerAction.fineSeekForward,
-  KeyCombo(LogicalKeyboardKey.arrowLeft, alt: true, shift: true):
       PotPlayerAction.strictSeekBackward,
-  KeyCombo(LogicalKeyboardKey.arrowRight, alt: true, shift: true):
+  KeyCombo(LogicalKeyboardKey.arrowRight, alt: true):
       PotPlayerAction.strictSeekForward,
 
   KeyCombo(LogicalKeyboardKey.backspace): PotPlayerAction.restart,
@@ -186,6 +184,11 @@ final Map<KeyCombo, PotPlayerAction> kPotPlayerKeyMap =
       PotPlayerAction.toggleControlTarget,
 
   // ── Panels ──
+  // Picture adjustment: PotPlayer's Ctrl+Z / Ctrl+P are the flips themselves
+  // and Alt+K is the rotation options, so Alt+V (free here) opens IRIS's
+  // combined panel without stealing a PotPlayer meaning.
+  KeyCombo(LogicalKeyboardKey.keyV, alt: true):
+      PotPlayerAction.videoTransformPanel,
   KeyCombo(LogicalKeyboardKey.keyL): PotPlayerAction.subtitlesPanel,
   KeyCombo(LogicalKeyboardKey.keyA): PotPlayerAction.audioTracksPanel,
   KeyCombo(LogicalKeyboardKey.f5): PotPlayerAction.settings,
@@ -223,8 +226,6 @@ const Set<PotPlayerAction> kRepeatablePotPlayerActions = <PotPlayerAction>{
   PotPlayerAction.hugeSeekForward,
   // Strict steps repeat like the keyframe tiers: the accumulator keeps each
   // press one exact step further even while the picture is still decoding.
-  PotPlayerAction.fineSeekBackward,
-  PotPlayerAction.fineSeekForward,
   PotPlayerAction.strictSeekBackward,
   PotPlayerAction.strictSeekForward,
   // Base-step adjust repeats while held (live OSD updates, commit on release).

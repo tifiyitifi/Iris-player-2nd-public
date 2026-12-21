@@ -28,8 +28,8 @@ final Map<GestureIntent, GestureLayout> leftSideGestureLayouts = {
     [
       r(kTagTop15Left, openTags),
       r(kTagTop15Right, openTags),
-      r(kLeftTop35Below, seekF),
-      r(kLeftMid35Below, seekB),
+      r(kLeftTop35Below, seekF, tapGuard: true),
+      r(kLeftMid35Below, seekB, tapGuard: true),
       r(kLeftBottom30Below, playPause),
       r(kRightTop35Below, playPause),
       r(kRightMid35Below, playPause),
@@ -45,10 +45,11 @@ final Map<GestureIntent, GestureLayout> leftSideGestureLayouts = {
   GestureIntent.panVertical: layout(
     GestureIntent.panVertical,
     [
+      // Mirror of the right profile: the inner strip (here 60%) is volume,
+      // brightness stays under the left thumb at the window edge.
       r(kLS_0_20_20, bright),
       r(kLS_20_20_20, adjustSeekStep),
-      r(kLS_40_20_20, volume),
-      r(kLS_60_40_40, none),
+      r(kLS_40_60, volume),
     ],
   ),
   GestureIntent.longPress: layout(

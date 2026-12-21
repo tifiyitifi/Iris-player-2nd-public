@@ -1,5 +1,31 @@
 # Playback Scenario queue order - design
 
+## Surface targeting
+
+A scenario surface (queue / sources / browse / preview / search) addresses a
+`ScenarioSurfaceTarget { foreground, background }` instead of reading the global
+`activeScenarioId`. `resolveScenarioSurfaceId` maps the target to its workspace
+(the foreground's active scenario, or the paired 副音 workspace) and
+`ensureScenarioSurfaceId` lazily creates the background one. Every write a
+surface makes is id-explicit (`...For(scenarioId, ...)`), so a 副音 panel can
+never mutate the foreground's scenario. Temporary page state (override page,
+browse seed, preview id/return mode, manager-entered flag) is stored per target
+in `ScenarioBrowserStore`, so a concurrently mounted dock and popup do not
+switch each other's page.
+
+`ScenarioSurfacePolicy` carries the explicit CLOSED capability list of an
+instance (parity when empty); `ScenarioQueueBinding` answers the rest of the
+instance data a shared queue needs (page source, current row, tap transport,
+row decoration, save workspace). See ADR 0017 and background-playback ADR 0034.
+
+The target is read, not inferred: the order menu's mutation comes from the
+addressed scenario's own order state (`planScenarioOrderChoice`), its
+sort-value label and repeat wrap read the addressed scenario, playable rows on
+a background-target surface route through `playBgResolvedItem`, and a
+background preview's current-item highlight reads the 副音 store's current
+file. A surface never consults the foreground's active scenario for any of
+these. See ADR 0019.
+
 ## Data model
 
 `scenario.keep_queue_order` (BOOLEAN, default 1) is a Definition preference. It

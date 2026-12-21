@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
-import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/media_library/search/store/search_browser_store.dart';
 import 'package:iris/features/paginated_browser/paginated_browser_page.dart';
-import 'package:iris/features/scenario_playback/store/use_playback_scenario_store.dart';
+import 'package:iris/features/scenario_playback/model/enum/scenario_surface_target.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser.dart';
 import 'package:iris/features/scenario_playback/view/coordinator/scenario_browser_store.dart';
+import 'package:iris/features/scenario_playback/view/coordinator/use_scenario_surface_id.dart';
 import 'package:iris/features/scenario_playback/view/sources/paged_scenario_sources_data_source.dart';
 import 'package:iris/widgets/popup.dart';
 
@@ -30,18 +30,21 @@ class ScenarioSourcesPage extends HookWidget {
   /// dock would otherwise hijack the embedded storagedb manager's routing.
   final bool queueOverride;
 
+  /// Which playback instance this page manages.
+  final ScenarioSurfaceTarget target;
+
   const ScenarioSourcesPage({
     super.key,
     required this.direction,
     this.onExit,
     this.embeddedInStoragesDb = false,
     this.queueOverride = false,
+    this.target = ScenarioSurfaceTarget.foreground,
   });
 
   @override
   Widget build(BuildContext context) {
-    final store = usePlaybackScenarioStore();
-    final scenarioId = store.select(context, (s) => s.activeScenarioId);
+    final scenarioId = useScenarioSurfaceId(target);
 
     // Consume the search-page return position ONCE (v5-D1/v6-D3): the restored
     // value must stay stable for the data source lifetime, so it is captured in
@@ -58,8 +61,9 @@ class ScenarioSourcesPage extends HookWidget {
         embeddedInStoragesDb: embeddedInStoragesDb,
         queueOverride: queueOverride,
         restorePosition: restoreRef.value,
+        target: target,
       ),
-      [scenarioId, embeddedInStoragesDb, queueOverride, restoreRef.value],
+      [scenarioId, embeddedInStoragesDb, queueOverride, restoreRef.value, target],
     );
 
     useEffect(() => () => dataSource.dispose(), [dataSource]);
@@ -74,12 +78,14 @@ class ScenarioSourcesPage extends HookWidget {
         // Queue-owned Manage: Home is Sources root (clear browse seed), X is close.
         if (queueOverride) {
           useScenarioBrowserStore()
-            ..setBrowseSeed(storageId: null, path: null)
-            ..setQueueOverrideMode(ScenarioBrowserMode.sources);
+            ..setBrowseSeed(storageId: null, path: null, target: target)
+            ..setQueueOverrideMode(ScenarioBrowserMode.sources, target);
           return;
         }
         goToScenarioTab(context, direction,
-            embedded: embeddedInStoragesDb, queueOverride: queueOverride);
+            embedded: embeddedInStoragesDb,
+            queueOverride: queueOverride,
+            target: target);
       },
       onClose: () => _close(context),
       showHomePage: true,

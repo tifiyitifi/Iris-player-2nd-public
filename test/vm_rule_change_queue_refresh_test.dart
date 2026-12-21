@@ -217,6 +217,43 @@ void main() {
     ds.dispose();
   });
 
+  test('a switch followed by a content refresh does not move the follow token again', () async {
+    await scenarioWithSource('g');
+    await seedMedia('g/a.mp4');
+    await seedMedia('g/b.mp4');
+    final store = usePlaybackScenarioStore();
+    await store.setCurrentItem(
+      occurrence: const PlaybackOccurrenceId(
+        storageId: 'st1',
+        path: 'g/a.mp4',
+      ),
+    );
+
+    final ds = PagedScenarioMediaDataSource(scenarioId: scenarioId);
+    await settle(ds);
+    final beforeSwitch = ds.currentItemToken;
+
+    await store.setCurrentItem(
+      occurrence: const PlaybackOccurrenceId(
+        storageId: 'st1',
+        path: 'g/b.mp4',
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final afterSwitch = ds.currentItemToken;
+    expect(afterSwitch, isNot(beforeSwitch),
+        reason: 'the switch itself must move the follow token');
+
+    // A duration write-back refreshes the loaded page in place. The playing
+    // identity did not change again, so this must not look like a re-group.
+    await store.bumpSourceScanRevision();
+    await settle(ds);
+
+    expect(ds.currentItemToken, afterSwitch,
+        reason: 'a refresh after a switch must not trigger a second follow');
+    ds.dispose();
+  });
+
   test('paging by hand does not move the follow token', () async {
     await scenarioWithSource('p');
     for (var i = 0; i < 60; i++) {

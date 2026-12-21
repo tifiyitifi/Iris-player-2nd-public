@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:flutter_zustand/flutter_zustand.dart';
 import 'package:iris/features/background_playback/services/bg_seek_window.dart';
+import 'package:iris/features/background_playback/view/bg_projected_slider.dart';
 import 'package:iris/features/background_playback/services/bg_vm_visibility.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/features/control_group/domain/center_zone.dart';
@@ -168,6 +169,9 @@ class PhoneRingDialScrubber extends HookWidget {
       (MediaPlayer p) =>
           (position: p.position, duration: p.duration, buffer: p.buffer),
     );
+    // The parked projection, slider-local: it replaces the DISPLAYED axis and
+    // the commit surface only (see `useBgProjectedSliderView`).
+    final projected = useBgProjectedSliderView(context);
     final MediaPlayer player = context.read<MediaPlayer>();
     // Virtual-media segment marks (painted on the inner full-timeline ring).
     // Suppressed while the controls target 副音: the bg engine plays a real
@@ -175,8 +179,12 @@ class PhoneRingDialScrubber extends HookWidget {
     // instead of the foreground's per-file equal sectors.
     final vmItemRaw = useVmPlaybackStore().select(context, (s) => s.item);
     final bgStore = useBackgroundPlaybackStore();
-    final bgIsControl =
-        bgStore.select(context, (s) => s.bgOwnsControls);
+    // VM marks follow the UI target; the seek window is engine-file-local and
+    // only applies while the published view is the engine's.
+    final bgIsUiTarget =
+        bgStore.select(context, (s) => s.bgUiTarget);
+    final bgIsTransportTarget =
+        bgStore.select(context, (s) => s.bgTransportTarget);
     // 仅当前 + 高同步 publishes the bg's playable window [floor, ceiling] on the
     // bg file axis. The dial maps the WHOLE file, so the unreachable part must
     // be clamped on commit AND marked (ticks + dim) — the "beyond fg 100%"
@@ -185,7 +193,8 @@ class PhoneRingDialScrubber extends HookWidget {
         bgStore.select(context, (s) => s.bgSeekFloorLocalMs);
     final int? bgSeekCeilingMs =
         bgStore.select(context, (s) => s.bgSeekCeilingLocalMs);
-    final vmItem = vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsControl);
+    final vmItem =
+        vmItemForControlTarget(vmItemRaw, bgIsControl: bgIsUiTarget);
     final vmSyncMode = useAppStore().select(context, (s) => s.vmDualTimeSync);
     final VmScrubberMarks vmMarks =
         useMemoized(() => computeVmScrubberMarks(vmItem), [vmItem]);
@@ -195,10 +204,19 @@ class PhoneRingDialScrubber extends HookWidget {
         useAppStore().select(context, (s) => s.vmMarkTickColor);
     final vmTickExtent =
         useAppStore().select(context, (s) => s.vmMarkTickExtent);
-    final Duration duration = progress.duration > Duration.zero
-        ? progress.duration
+    // The DISPLAYED axis: the parked projection replaces the player's clock.
+    // `rawDuration` stays the honest value (zero = unknown) - `duration` is the
+    // non-zero geometry fallback and must never decide "media unknown".
+    final Duration rawDuration = projected?.duration ?? progress.duration;
+    final Duration duration = rawDuration > Duration.zero
+        ? rawDuration
         : const Duration(milliseconds: 1);
-    final BgSeekWindow? bgWindow = bgIsControl
+    final Duration displayPosition = projected?.position ?? progress.position;
+    // Commit entry for this dial: the projection's one-shot while parked, the
+    // player otherwise. The drag itself only moves the local preview above.
+    final Future<void> Function(Duration) commitSeek =
+        projected?.finishSeek ?? player.seek;
+    final BgSeekWindow? bgWindow = bgIsTransportTarget
         ? resolveBgSeekWindow(
             duration: duration,
             floorMs: bgSeekFloorMs,
@@ -247,17 +265,26 @@ class PhoneRingDialScrubber extends HookWidget {
       // on teardown, so a lost gesture can no longer stick.
       final bool dragOwns = isScrubbing && surface.value != null;
       if (!dragOwns) {
-        preview.value = clampToWindow(_clamp(progress.position, duration));
+        preview.value = clampToWindow(
+            _clamp(projected?.position ?? progress.position, duration));
       }
       return null;
-    }, <Object>[progress.position, duration, isScrubbing]);
+    }, <Object>[
+      progress.position,
+      projected?.position ?? Duration.zero,
+      duration,
+      isScrubbing,
+    ]);
 
     Future<void> beginScrub() async {
       _dialLog.d('[dial-drag] begin autoPlay=$autoPlay '
           'playing=${player.isPlaying}');
       showControl();
       useScrubDragStore().beginSeek(ScrubOwners.ringDial);
-      await player.pause();
+      // While the parked projection owns the seek surface, the commit belongs
+      // to 副音: pausing the surrounding (foreground) player would stop the
+      // video the user is still watching for a scrub it never receives.
+      if (projected == null) await player.pause();
     }
 
     Future<void> finishScrub(Duration committed) async {
@@ -270,18 +297,20 @@ class PhoneRingDialScrubber extends HookWidget {
       // `isSeekReleaseFinish` + `finishSeek` release: a wayfinding dial
       // jumping exactly onto EOF while paused is not the intent here, and with
       // autoPlay off the difference is a 100 ms position, not an advance.
-      await player.seek(
+      await commitSeek(
           PhoneRingDialMath.clampSeekTarget(clampToWindow(committed), duration));
       _dialLog.d('[dial-drag] end committed=$committed autoPlay=$autoPlay '
           'playing=${player.isPlaying}');
-      if (autoPlay) await player.play();
+      if (projected == null && autoPlay) await player.play();
       useScrubDragStore().endSeek(ScrubOwners.ringDial);
     }
 
     Future<void> abortScrub() async {
       _dialLog.d('[dial-drag] cancel autoPlay=$autoPlay '
           'playing=${player.isPlaying}');
-      if (autoPlay) await player.play();
+      // An uncommitted preview must not keep owning the projected thumb.
+      await projected?.cancelSeek();
+      if (projected == null && autoPlay) await player.play();
       useScrubDragStore().endSeek(ScrubOwners.ringDial);
     }
 
@@ -302,9 +331,9 @@ class PhoneRingDialScrubber extends HookWidget {
     }
 
     final bool mediaUnknown =
-        progress.duration <= Duration.zero; // live/unknown: disabled
+        rawDuration <= Duration.zero; // live/unknown: disabled
     final bool randomReady =
-        PhoneRingDialMath.randomEnabled(progress.duration);
+        PhoneRingDialMath.randomEnabled(rawDuration);
     // Z-equivalent target with the phone-only transient fallback (ADR 0001).
     final ({double target, bool usesTransientFallback}) dialToggle =
         resolveDialSpeedToggle(
@@ -315,13 +344,16 @@ class PhoneRingDialScrubber extends HookWidget {
     final bool speedReady = dialToggle.target != rate;
 
     void jumpRandom() {
+      // Both the range and the current position are the DISPLAYED axis: a
+      // target derived from the foreground clock would land at the projected
+      // file's end whenever the foreground is longer.
       final Duration target = PhoneRingDialMath.randomTarget(
-        duration: progress.duration,
-        current: progress.position,
+        duration: rawDuration,
+        current: displayPosition,
         rng: m.Random(),
       );
       // ignore: discarded_futures
-      player.seek(PhoneRingDialMath.clampSeekTarget(target, progress.duration));
+      commitSeek(PhoneRingDialMath.clampSeekTarget(target, rawDuration));
     }
 
     void toggleFixedSpeed() {
@@ -498,7 +530,7 @@ class PhoneRingDialScrubber extends HookWidget {
                         _dialLog.d('[dial-tap] band=chunk '
                             'target=${preview.value.inMilliseconds}');
                         // ignore: discarded_futures
-                        player.seek(PhoneRingDialMath.clampSeekTarget(
+                        commitSeek(PhoneRingDialMath.clampSeekTarget(
                             preview.value, duration));
                         return;
                       case _HitRegion.progress:
@@ -523,7 +555,7 @@ class PhoneRingDialScrubber extends HookWidget {
                         _dialLog.d('[dial-tap] band=progress '
                             'target=${preview.value.inMilliseconds}');
                         // ignore: discarded_futures
-                        player.seek(PhoneRingDialMath.clampSeekTarget(
+                        commitSeek(PhoneRingDialMath.clampSeekTarget(
                             preview.value, duration));
                         return;
                       case _HitRegion.btnSpeed:
@@ -700,9 +732,13 @@ class PhoneRingDialScrubber extends HookWidget {
                     if (emitted) {
                       _dialLog.d('[dial-drag] live-seek '
                           'target=${preview.value.inMilliseconds}');
+                      // The same entry the release uses: while the parked
+                      // projection is displayed this only previews it, instead
+                      // of seeking the FOREGROUND player on the 副音 axis.
                       // ignore: discarded_futures
-                      player.seek(PhoneRingDialMath.clampSeekTarget(
-                          preview.value, duration));
+                      (projected?.seek ?? player.seek)(
+                          PhoneRingDialMath.clampSeekTarget(
+                              preview.value, duration));
                     } else {
                       _dialLog.d('[dial-drag] update throttled '
                           'role=${s.name} clock=${clockDeg.toStringAsFixed(1)} '

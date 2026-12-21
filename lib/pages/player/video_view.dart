@@ -37,8 +37,8 @@ class VideoView extends HookWidget {
       rotation: transformFields.$3,
     );
 
-    // Picture adjustment is session-scoped: a NEW media starts from the
-    // untouched picture so a mirror/rotation never leaks into the next video.
+    // The scope decides what a NEW media does: under `once` it starts from the
+    // untouched picture, under `always` (the default) the adjustment carries.
     // The store owns the tracker (not this widget) so the memory survives a
     // surface remount after a backend switch; the first report never resets.
     // `syncMediaKey` may reset the store. It runs during this build (a keyed

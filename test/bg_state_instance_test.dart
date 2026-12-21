@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:iris/features/background_playback/model/enum/control_target.dart';
 import 'package:iris/features/background_playback/store/use_background_playback_store.dart';
 import 'package:iris/models/file.dart';
 import 'package:iris/models/storages/storage.dart';
@@ -73,6 +74,22 @@ void main() {
         jsonDecode(kv.values['bg_playback_state']!) as Map<String, dynamic>;
     expect(sharedAfter.containsKey('queue'), isFalse,
         reason: 'an extra window never writes the shared queue');
+  });
+
+  test('flipping the control target writes nothing', () async {
+    AppInstance.debugSetSlot(1);
+    final store = BackgroundPlaybackStore();
+    await store.initialized;
+    store.set(store.state.copyWith(enabled: true, gateOpen: true));
+    final before = Map<String, String>.of(kv.values);
+
+    await store.cycleTarget();
+
+    expect(store.state.controlTarget, isNot(ControlTarget.foreground));
+    expect(kv.values, before,
+        reason: 'controlTarget is session-only: the flip must not persist '
+            '(it used to serialize the whole queue to the session KV)');
+    store.dispose();
   });
 
   test('a legacy queue in the shared blob seeds the window once', () async {

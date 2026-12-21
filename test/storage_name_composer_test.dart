@@ -11,7 +11,7 @@ void main() {
         typeLabel: 'WebDAV',
         username: 'alice',
         host: 'nas.local',
-        port: '5005',
+        port: '8080',
         isDefaultPort: false,
         pathLast: '',
       );
@@ -53,11 +53,11 @@ void main() {
         typeLabel: 'WebDAV',
         username: '',
         host: 'nas.local',
-        port: '5005',
+        port: '8080',
         isDefaultPort: false,
         pathLast: '',
       );
-      expect(name, 'nas.local:5005');
+      expect(name, 'nas.local:8080');
     });
 
     test('falls back to host when every component is empty', () {

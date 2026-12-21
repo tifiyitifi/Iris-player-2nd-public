@@ -28,7 +28,7 @@ class ShuffleButton extends HookWidget {
     final bg = useBackgroundPlaybackStore();
     // While the controls target 副音 the shuffle shown/toggled is the bg
     // queue's own (fg repeat/shuffle are stored separately per runtime).
-    final bgIsControl = bg.select(context, (s) => s.bgOwnsControls);
+    final bgIsControl = bg.select(context, (s) => s.bgUiTarget);
     final fgShuffle = useScenarioDriven
         ? usePlaybackScenarioStore().select(context, (s) => s.activeScenarioShuffled)
         : app.select(context, (s) => s.shuffle);

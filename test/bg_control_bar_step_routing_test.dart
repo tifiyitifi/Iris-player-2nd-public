@@ -101,7 +101,7 @@ void main() {
     final router = _RecordingRouter();
     PlaybackProviderRegistry.registerBackgroundRouter(router);
 
-    expect(bg.state.bgOwnsControls, isTrue);
+    expect(bg.state.bgUiTarget, isTrue);
     expect(bg.state.queue.length, 2);
 
     await tester.pumpWidget(_scope(NextButton(showControl: _noop)));
@@ -134,7 +134,7 @@ void main() {
     final router = _RecordingRouter();
     PlaybackProviderRegistry.registerBackgroundRouter(router);
 
-    expect(bg.state.bgOwnsControls, isTrue);
+    expect(bg.state.bgUiTarget, isTrue);
     expect(bg.state.queue.length, 2);
 
     await tester.pumpWidget(_scope(PrevButton(showControl: _noop)));
@@ -149,3 +149,4 @@ void main() {
             'store call');
   });
 }
+

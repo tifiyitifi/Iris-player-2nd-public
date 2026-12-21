@@ -48,7 +48,7 @@ Future<void> _seedLockedWebdavRow(String id) {
       host: const Value('192.168.*.*'),
       resolvedHost: const Value('192.168.1.7'),
       resolvedHosts: const Value('["192.168.1.7","192.168.1.9"]'),
-      port: const Value('5005'),
+      port: const Value('8080'),
       username: const Value('u'),
       password: const Value(null),
       passwordCipher: Value(bad.cipher),
@@ -148,7 +148,7 @@ void main() {
     final w = s as WebDAVStorage;
     expect(w.type, StorageType.webdav);
     expect(w.host, '192.168.*.*');
-    expect(w.port, '5005');
+    expect(w.port, '8080');
     expect(w.username, 'u');
     expect(w.resolvedHosts, ['192.168.1.7', '192.168.1.9']);
     expect(w.dataScopeId, 'scope-1');

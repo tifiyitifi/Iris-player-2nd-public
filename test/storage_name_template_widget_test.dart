@@ -109,7 +109,7 @@ void main() {
         name: name,
         host: 'nas.local',
         basePath: const <String>['/media/movies'],
-        port: '5005',
+        port: '8080',
         username: 'alice',
         password: 'secret',
         https: false,
@@ -191,7 +191,7 @@ void main() {
     await seedTemplate(tags: 'host,port', separator: '-', enabled: '1');
     await pumpDialog(tester, storage: editStorage());
 
-    expect(find.text('Preview: nas.local-5005'), findsOneWidget);
+    expect(find.text('Preview: nas.local-8080'), findsOneWidget);
 
     await tester.tap(find.text('Reset'));
     await settleWrites(tester);
